@@ -1,38 +1,43 @@
-# P13 - Full Acceptance Criteria Suite
+# P13 - Acceptance Criteria Suite
 
-**Commit message:** `test: add full AC test suite covering all 19 MVP acceptance criteria`
+**Commit message:** `test: add acceptance criteria suite and document remaining AC gaps`
 
 ## Recovery check
 Read `PROGRESS.md` – If Active Phase is P13, check your Todo tool and continue from the first unchecked item.
 
 ## Todos – create these before writing any code
-- [ ] Write `tests/integration/test_acceptance_criteria.py` covering all 19 ACs
+- [ ] Write `tests/integration/test_acceptance_criteria.py` covering the ACs currently specified in this doc set
 - [ ] Run – identify which ACs fail; fix each in turn
-- [ ] All 19 AC tests pass
+- [ ] All currently specified AC tests pass
 - [ ] Full test suite passes: `uv run pytest tests/ -v --timeout=60`
 - [ ] `mypy --strict` + `ruff` pass
 - [ ] Update `PROGRESS.md` → P13 [x], Active Phase → P14
 - [ ] Commit
 
 ## What you are building
-One test per acceptance criterion. These are the MVP gate – all 19 must pass before moving to Docker/CI.
+This phase adds the currently specified acceptance suite in this repo:
+- 11 explicit AC tests in this file
+- AC3 and AC8 already covered in P12
+- AC11, AC13, AC15, AC17, AC18, and AC19 are not yet specified elsewhere in this doc set and must be written before claiming full MVP sign-off
 Write easy ACs first (reuse code from earlier phases). Fix blockers. Ship clean.
 
 `tests/integration/test_acceptance_criteria.py`
 ```python
 """MVP Acceptance Criteria test suite.
-All 19 criteria must pass simultaneously before MVP is considered complete.
+This file covers the acceptance criteria currently specified in this doc set.
+AC3 and AC8 are covered in P12; several ACs remain to be specified before final MVP sign-off.
 """
 
 import asyncio
 import time
 import pytest
 import aiosqlite
+from asgi_lifespan import LifespanManager
 from httpx import AsyncClient, ASGITransport
 from pathlib import Path
 from pydantic import ValidationError
 from datetime import datetime, timedelta, timezone
-from agent_router.main import app
+from agent_router.main import app, create_app
 from agent_router.config import get_settings, Settings
 
 @pytest.fixture
@@ -42,18 +47,21 @@ async def ac_client(tmp_db_path: Path):
         bandit_update_interval_s=0.05, route_cache_ttl_s=1,
     )
     app.dependency_overrides[get_settings] = lambda: s
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        for agent_id in ["alpha", "beta", "gamma"]:
-            await c.put(f"/agents/{agent_id}", json={
-                "name": agent_id.title(),
-                "description": f"{agent_id} agent",
-                "tags": [],
-                "anchor_phrases": [f"{agent_id} task"],
-            })
-        yield c
-    app.dependency_overrides.clear()
+    try:
+        async with LifespanManager(app):
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as c:
+                for agent_id in ["alpha", "beta", "gamma"]:
+                    await c.put(f"/agents/{agent_id}", json={
+                        "name": agent_id.title(),
+                        "description": f"{agent_id} agent",
+                        "tags": [],
+                        "anchor_phrases": [f"{agent_id} task"],
+                    })
+                yield c
+    finally:
+        app.dependency_overrides.clear()
 
 async def test_ac1_route_returns_valid_decision_for_any_task(ac_client) -> None:
     """AC1: POST /route returns a valid RouteDecision with primary and alternatives."""
@@ -94,13 +102,13 @@ async def test_ac4_duplicate_feedback_returns_not_queued(ac_client) -> None:
 async def test_ac5_stale_feedback_returns_410(
     ac_client, tmp_db_path: Path
 ) -> None:
-    """AC5: Feedback for routing_log older than FEEDBACK_MAX_AGE_HOURS → 410."""
+    """AC5: Feedback older than `feedback_staleness_secs` returns 410."""
     r = await ac_client.post("/route", json={"task": "ac5 stale task"})
     rid = r.json()["request_id"]
     old = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
     async with aiosqlite.connect(tmp_db_path) as conn:
         await conn.execute(
-            "UPDATE routing_log SET created_at=? WHERE id=?", (old, rid)
+            "UPDATE routing_log SET created_at=? WHERE request_id=?", (old, rid)
         )
         await conn.commit()
     r2 = await ac_client.post("/feedback", json={
@@ -124,14 +132,18 @@ async def test_ac6_dry_run_produces_decision_but_no_db_row(
 
 async def test_ac7_service_starts_from_fresh_database(tmp_db_path: Path) -> None:
     """AC7: Service starts cleanly from a fresh empty database."""
+    fresh_app = create_app()
     s = Settings(embed_provider="mock", db_path=tmp_db_path)
-    app.dependency_overrides[get_settings] = lambda: s
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        r = await c.get("/healthz")
-        assert r.status_code == 200
-    app.dependency_overrides.clear()
+    fresh_app.dependency_overrides[get_settings] = lambda: s
+    try:
+        async with LifespanManager(fresh_app):
+            async with AsyncClient(
+                transport=ASGITransport(app=fresh_app), base_url="http://test"
+            ) as c:
+                r = await c.get("/healthz")
+                assert r.status_code == 200
+    finally:
+        fresh_app.dependency_overrides.clear()
 
 async def test_ac9_healthz_always_200_under_load(ac_client) -> None:
     """AC9: GET /healthz is always 200 with sub-100ms average latency."""
@@ -149,16 +161,19 @@ async def test_ac10_readyz_returns_503_before_ready_and_200_after(
     """AC10: /readyz is 503 when app.state.ready=False, 200 when True."""
     s = Settings(embed_provider="mock", db_path=tmp_db_path)
     app.dependency_overrides[get_settings] = lambda: s
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        app.state.ready = False
-        r = await c.get("/readyz")
-        assert r.status_code == 503
-        app.state.ready = True
-        r2 = await c.get("/readyz")
-        assert r2.status_code == 200
-    app.dependency_overrides.clear()
+    try:
+        async with LifespanManager(app):
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as c:
+                app.state.ready = False
+                r = await c.get("/readyz")
+                assert r.status_code == 503
+                app.state.ready = True
+                r2 = await c.get("/readyz")
+                assert r2.status_code == 200
+    finally:
+        app.dependency_overrides.clear()
 
 async def test_ac12_missing_onnx_model_raises_at_construction_time() -> None:
     """AC12: Missing ONNX model → ValidationError at Settings construction time."""
@@ -168,7 +183,7 @@ async def test_ac12_missing_onnx_model_raises_at_construction_time() -> None:
 async def test_ac14_mock_embedder_handles_500_concurrent_requests(
     ac_client,
 ) -> None:
-    """AC14: p99 < 20ms average under 500 concurrent mock-embedder requests."""
+    """AC14: Average latency stays under 20ms for 500 concurrent mock-embedder requests."""
     tasks = [
         ac_client.post("/route", json={"task": f"concurrent task {i}"}) for i in range(500)
     ]
@@ -210,13 +225,14 @@ uv run mypy agent_router/ --strict
 uv run ruff check . && uv run ruff format --check .
 # Update PROGRESS.md then:
 git add -A
-git commit -m "test: add full AC test suite covering all 19 MVP acceptance criteria"
+git commit -m "test: add acceptance criteria suite and document remaining AC gaps"
 ```
 
 ## Done when
-- All AC tests in this file pass.
+- All AC tests currently specified in this file pass.
 - Full suite (`tests/`) is green.
 - No pending mypy errors.
+- P12 remains the source of truth for AC3 and AC8 until the suite is consolidated.
 
 ## Next
 Open P14-docker.md and begin immediately.

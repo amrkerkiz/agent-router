@@ -71,6 +71,7 @@ def test_given_all_equal_scores_when_combined_then_all_agents_returned() -> None
 ```python
 import pytest
 import aiosqlite
+from asgi_lifespan import LifespanManager
 from httpx import AsyncClient, ASGITransport
 from pathlib import Path
 from agent_router.main import app
@@ -80,22 +81,25 @@ from agent_router.config import get_settings, Settings
 async def routed_client(tmp_db_path: Path):
     s = Settings(embed_provider="mock", db_path=tmp_db_path)
     app.dependency_overrides[get_settings] = lambda: s
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        for agent_id, name, anchor in [
-            ("coder", "Coder", "implement feature"),
-            ("tester", "Tester", "write unit tests"),
-            ("reviewer", "Reviewer", "review pull request"),
-        ]:
-            await c.put(f"/agents/{agent_id}", json={
-                "name": name,
-                "description": f"{name} agent",
-                "tags": [],
-                "anchor_phrases": [anchor],
-            })
-        yield c
-    app.dependency_overrides.clear()
+    try:
+        async with LifespanManager(app):
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as c:
+                for agent_id, name, anchor in [
+                    ("coder", "Coder", "implement feature"),
+                    ("tester", "Tester", "write unit tests"),
+                    ("reviewer", "Reviewer", "review pull request"),
+                ]:
+                    await c.put(f"/agents/{agent_id}", json={
+                        "name": name,
+                        "description": f"{name} agent",
+                        "tags": [],
+                        "anchor_phrases": [anchor],
+                    })
+                yield c
+    finally:
+        app.dependency_overrides.clear()
 
 async def test_given_agents_registered_when_route_called_then_returns_decision(
     routed_client,

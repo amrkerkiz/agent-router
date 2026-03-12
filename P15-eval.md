@@ -6,11 +6,8 @@
 Read `PROGRESS.md` – If Active Phase is P15, check your Todo tool and continue from the first unchecked item.
 
 ## Todos – create these before writing any code
-- [ ] Create `eval/` directory **one level above the repo root** (`cd .. && mkdir eval`)
-  The service repo is at e.g. `~/GitHub/agent-router/`; eval lives at
-  `~/GitHub/eval/`. Do NOT create it inside `agent-router/`.
-- [ ] `cd ../eval && uv venv --python 3.11 && uv sync` (pyproject.toml has
-  Walmart index – see below)
+- [ ] Create `eval/` directory **inside the repo root** (`mkdir -p eval`)
+- [ ] Write `eval/pyproject.toml`, then run `cd eval && uv venv --python 3.11 && uv sync`
 - [ ] Implement `eval/eval/agents.py` (`ModelTier`, `Agent`, `AGENTS` registry)
 - [ ] Implement `eval/eval/dataset.py` (80-task benchmark, 10 per agent)
 - [ ] Implement `eval/eval/routers.py` (`RandomRouter`, `SemanticRouter`, `LinUCBRouter`)
@@ -25,7 +22,7 @@ Read `PROGRESS.md` – If Active Phase is P15, check your Todo tool and continue
 - [ ] Commit
 
 ## What you are building
-A standalone `eval/` package (no imports from `agent_router/`) that:
+A standalone `eval/` package under the repo root (no imports from `agent_router/`) that:
 1. Simulates three routing strategies offline
 2. Produces a single self-contained HTML report with empirical evidence: accuracy comparison, bandit learning curve, cost-savings analysis, routing latency percentiles, per-agent confusion matrix
 3. Adds `pytest-benchmark` and `locust` targets to the main service
@@ -38,14 +35,13 @@ A standalone `eval/` package (no imports from `agent_router/`) that:
 
 ## File layout
 ```
-~/GitHub/
-  agent-router/               # the service repo (you are here)
-    agent_router/
-    tests/bench/
-    └── test_router_perf.py   # pytest-benchmark for production router
-    tests/load/
-    └── locustfile.py         # Locust HTTP load test
-  eval/                       # standalone eval package (one level up)
+agent-router/
+  agent_router/
+  tests/bench/
+  └── test_router_perf.py   # pytest-benchmark for production router
+  tests/load/
+  └── locustfile.py         # Locust HTTP load test
+  eval/                     # standalone eval package (kept in-repo for versioning)
     pyproject.toml
     run_eval.py
     eval/
@@ -72,6 +68,10 @@ dependencies = [
 
 [project.optional-dependencies]
 langfuse = ["langfuse>=3"]
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
 
 # Walmart internal PyPI mirror - required on Walmart's network.
 [tool.uv]
@@ -124,25 +124,111 @@ NATURAL_DISTRIBUTION = {
 
 AGENTS: list[Agent] = [
     Agent("coder", "Coder", "haiku",
-        ("implement feature", "write function", ...), 800.0),
+        (
+            "implement feature",
+            "write function",
+            "build api endpoint",
+            "refactor module",
+            "add database query",
+            "integrate third party sdk",
+            "write migration script",
+            "optimize hot path",
+            "add cli command",
+            "update business logic",
+        ), 800.0),
     Agent("tester", "Tester", "haiku",
-        ("write unit tests", "add test coverage", ...), 600.0),
+        (
+            "write unit tests",
+            "add test coverage",
+            "create integration test",
+            "reproduce failing case",
+            "write regression test",
+            "test edge cases",
+            "mock external api",
+            "verify bug fix",
+            "create fixture data",
+            "improve assertions",
+        ), 600.0),
     Agent("reviewer", "Reviewer", "sonnet",
-        ("review pull request", "code review", ...), 2000.0),
+        (
+            "review pull request",
+            "code review",
+            "review architecture diff",
+            "check correctness",
+            "spot regression risks",
+            "review refactor",
+            "audit design tradeoffs",
+            "inspect interface changes",
+            "review migration plan",
+            "validate implementation approach",
+        ), 2000.0),
     Agent("debugger", "Debugger", "sonnet",
-        ("fix bug", "debug issue", ...), 1500.0),
+        (
+            "fix bug",
+            "debug issue",
+            "trace stack trace",
+            "diagnose failing request",
+            "find root cause",
+            "investigate crash",
+            "debug memory leak",
+            "reproduce intermittent failure",
+            "analyze logs",
+            "fix flaky behavior",
+        ), 1500.0),
     Agent("architect", "Architect", "opus",
-        ("design system", "architecture review", ...), 5000.0),
+        (
+            "design system",
+            "architecture review",
+            "plan service decomposition",
+            "define platform strategy",
+            "design event driven workflow",
+            "choose persistence architecture",
+            "review system boundaries",
+            "propose scaling plan",
+            "design multi tenant platform",
+            "define long term roadmap",
+        ), 5000.0),
     Agent("security", "Security", "opus",
-        ("security audit", "penetration test", ...), 4000.0),
+        (
+            "security audit",
+            "penetration test",
+            "threat model service",
+            "review auth flow",
+            "analyze secret handling",
+            "investigate vulnerability",
+            "review dependency risk",
+            "assess attack surface",
+            "validate encryption design",
+            "write security recommendations",
+        ), 4000.0),
     Agent("devops", "DevOps", "sonnet",
-        ("deploy service", "kubernetes config", ...), 2000.0),
+        (
+            "deploy service",
+            "kubernetes config",
+            "fix ci pipeline",
+            "write terraform module",
+            "tune autoscaling",
+            "debug deployment failure",
+            "set up monitoring",
+            "configure ingress",
+            "manage release rollout",
+            "improve build caching",
+        ), 2000.0),
     Agent("analyst", "Analyst", "haiku",
-        ("analyse data", "write report", ...), 700.0),
+        (
+            "analyse data",
+            "write report",
+            "summarize findings",
+            "compare experiment results",
+            "identify trends",
+            "build metric summary",
+            "explain dashboard movement",
+            "review product signals",
+            "produce stakeholder brief",
+            "document business insights",
+        ), 700.0),
 ]
 ```
-
-> Fill in all 10 anchors per agent. They must be realistic task descriptions.
 
 ### `eval/eval/routers.py`
 Three routers, all with the same interface:
@@ -179,8 +265,9 @@ Generate a single self-contained HTML file with:
 9. **Architecture overview** – inline SVG diagram of the routing pipeline
 10. **Methodology notes** – offline simulation caveats, next steps
 
-All charts: `<canvas>` elements + Chart.js from CDN. Wrap each canvas in a fixed-height `div` (e.g. `style="height: 320px"`) – Chart.js ignores `height` attribute when `responsive: true`.
-The HTML must be entirely self-contained (no external CSS files).
+All charts: `<canvas>` elements + a bundled Chart.js payload embedded inline in the generated HTML (no CDN or external network dependency). Wrap each canvas in a fixed-height `div` (e.g. `style="height: 320px"`) – Chart.js ignores `height` attribute when `responsive: true`.
+The HTML must be entirely self-contained (no external CSS/JS files).
+Practical approach: vendor a pinned `chart.min.js` into the eval package (for example Chart.js 4.4.x from the official distribution), or copy that exact source into a Python string constant, and inline the pinned payload into the generated HTML.
 Walmart brand colours: primary `#005321`, accent `#ffc220`, error `#ea1100`, success `#2a8703`.
 
 ### `eval/run_eval.py`
@@ -203,7 +290,7 @@ if __name__ == "__main__":
 
 ## Add to main service `pyproject.toml`
 ```toml
-[dependency-groups]
+# Add these entries under the existing [dependency-groups] table.
 load = ["locust>=2.28"]
 bench = ["pytest-benchmark>=4.0"]
 ```
@@ -221,12 +308,12 @@ load-test:
 
 ## Verify and commit
 ```bash
-cd ../eval
+cd eval
 uv run python run_eval.py --rounds 300 --reps 200 --out report.html
-# Opens in browser on mac:
-open report.html
-# Back in main service repo:
-cd ../agent-router
+# Open in browser (cross-platform):
+python -m webbrowser report.html
+# Back in main service repo root:
+cd ..
 uv run pytest tests/ -v --timeout=60
 # Update PROGRESS.md then:
 git add -A

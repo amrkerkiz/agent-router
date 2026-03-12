@@ -8,10 +8,10 @@ Read `PROGRESS.md` – If Active Phase is P11, check your Todo tool and continue
 ## Todos – create these before writing any code
 - [ ] Write `tests/unit/test_hardening.py` – run, confirm tests FAIL
 - [ ] Activate `slowapi` rate limiting on `POST /route` + `POST /feedback`
-- [ ] Implement graceful shutdown (SIGTERM → drain in-flight → `sys.exit(0)`)
-- [ ] Wrap route handler body in `asyncio.wait_for(..., timeout=request_timeout_s)` + 504
+- [ ] Implement graceful shutdown coordination (reject new requests, drain in-flight work, invoke from lifespan/server shutdown hooks)
+- [ ] Wrap route handler body in `asyncio.wait_for(..., timeout=request_timeout_secs)` + 504
 - [ ] Wire `/readyz` to return component statuses (db probe + embedder probe)
-- [ ] Add `rate_limit_route_rps` and `graceful_shutdown_timeout_s` to `Settings`
+- [ ] Add `graceful_shutdown_timeout_s` to `Settings` and use existing `rate_limit_route_rps`
 - [ ] `mypy --strict` + `ruff` pass
 - [ ] Update `PROGRESS.md` → P11 [x], Active Phase → P12
 - [ ] Commit
@@ -25,6 +25,7 @@ Four safety features on top of the working service: rate limiting, graceful shut
 ```python
 import asyncio
 import pytest
+from asgi_lifespan import LifespanManager
 from httpx import AsyncClient, ASGITransport
 from pathlib import Path
 from agent_router.main import app
@@ -34,15 +35,19 @@ from agent_router.config import get_settings, Settings
 async def client(tmp_db_path: Path):
     s = Settings(embed_provider="mock", db_path=tmp_db_path)
     app.dependency_overrides[get_settings] = lambda: s
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
-    app.dependency_overrides.clear()
+    try:
+        async with LifespanManager(app):
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as c:
+                yield c
+    finally:
+        app.dependency_overrides.clear()
 
 async def test_given_rate_limit_exceeded_when_route_called_then_429(client) -> None:
     settings = Settings(embed_provider="mock", rate_limit_route_rps=1)
     app.dependency_overrides[get_settings] = lambda: settings
+    app.state.settings = settings  # lifespan already resolved startup settings
     tasks = [
         client.post("/route", json={"task": f"task {i}"}) for i in range(20)
     ]
@@ -57,7 +62,10 @@ async def test_given_server_ready_when_readyz_called_then_components_present(
 ) -> None:
     r = await client.get("/readyz")
     body = r.json()
-    assert "components" in body or "status" in body  # allow both shapes
+    assert body["status"] in {"ok", "starting"}
+    assert "components" in body
+    assert "embedding" in body["components"]
+    assert "database" in body["components"]
 
 async def test_given_invalid_env_var_when_settings_built_then_validation_error() -> None:
     from pydantic import ValidationError
@@ -76,13 +84,23 @@ async def test_given_request_timeout_when_route_exceeds_it_then_504(client) -> N
     with mock.patch.object(app.state.routing_engine, "route", side_effect=slow_route):
         settings = Settings(embed_provider="mock", request_timeout_secs=0.02)
         app.dependency_overrides[get_settings] = lambda: settings
+        app.state.settings = settings  # lifespan already resolved startup settings
         r = await client.post("/route", json={"task": "test timeout"})
         assert r.status_code in (504, 503)
+
+async def test_given_shutdown_hook_called_then_ready_false(client) -> None:
+    from agent_router.main import begin_graceful_shutdown
+    app.state.ready = True
+    await begin_graceful_shutdown(app)
+    assert app.state.ready is False
+    assert app.state.shutting_down is True
 ```
 
 ## Implement
 
 ### 1. Rate Limiting (`slowapi`)
+Assume P03 stores the resolved `Settings` instance on `app.state.settings` during lifespan startup.
+
 ```python
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
@@ -93,7 +111,7 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 @app.post("/route")
-@limiter.limit(lambda: f"{get_settings().rate_limit_route_rps}/second")
+@limiter.limit(lambda request: f"{request.app.state.settings.rate_limit_route_rps}/second")
 async def route_task(request: Request, body: RouteRequest) -> RouteDecision:
 ```
 
@@ -102,7 +120,8 @@ In the `POST /route` handler body:
 ```python
 try:
     result = await asyncio.wait_for(
-        app.state.routing_engine.route(body, app.state), timeout=get_settings().request_timeout_secs,
+        app.state.routing_engine.route(body, app.state),
+        timeout=request.app.state.settings.request_timeout_secs,
     )
 except asyncio.TimeoutError:
     raise HTTPException(status_code=504, detail="Routing timed out")
@@ -113,7 +132,7 @@ except asyncio.TimeoutError:
 @app.get("/readyz")
 async def readyz(request: Request) -> JSONResponse:
     components: dict[str, Any] = {
-        "embedding": {"provider": get_settings().embed_provider, "status": "ok"},
+        "embedding": {"provider": request.app.state.settings.embed_provider, "status": "ok"},
         "database": {"status": "ok"},
     }
     overall = "ok" if request.app.state.ready else "starting"
@@ -125,8 +144,45 @@ async def readyz(request: Request) -> JSONResponse:
 
 ### 4. Add to `Settings`
 ```python
-rate_limit_route_rps: int = 100
+# rate_limit_route_rps is already defined in P01; do not redefine it here.
 graceful_shutdown_timeout_s: float = 5.0
+```
+
+### 5. Graceful shutdown drain
+Track whether the app is shutting down and how many requests are in flight.
+Do **not** replace the ASGI server's SIGTERM handler from application code.
+Let Uvicorn/Gunicorn own signal delivery and invoke an async shutdown hook.
+
+```python
+app.state.shutting_down = False
+app.state.inflight_requests = 0
+
+@app.middleware("http")
+async def inflight_tracker(request: Request, call_next):
+    if request.app.state.shutting_down:
+        return JSONResponse({"detail": "Server shutting down"}, status_code=503)
+    request.app.state.inflight_requests += 1
+    try:
+        return await call_next(request)
+    finally:
+        request.app.state.inflight_requests -= 1
+
+async def begin_graceful_shutdown(app: FastAPI) -> None:
+    app.state.ready = False
+    app.state.shutting_down = True
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + app.state.settings.graceful_shutdown_timeout_s
+    while app.state.inflight_requests > 0 and loop.time() < deadline:
+        await asyncio.sleep(0.05)
+```
+
+In the shutdown path, call `await begin_graceful_shutdown(app)` from lifespan or
+server shutdown hooks. Do **not** register `signal.signal(...)` in the app code.
+
+Also update the lifespan startup block introduced in P03 so each startup resets:
+```python
+app.state.shutting_down = False
+app.state.inflight_requests = 0
 ```
 
 ## Verify and commit
@@ -147,3 +203,4 @@ git commit -m "feat: add rate limiting, graceful shutdown, timeout, and readyz c
 
 ## Next
 Open P12-integration.md and begin immediately.
+

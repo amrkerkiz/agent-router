@@ -8,37 +8,41 @@ If resuming after a context reset:
 Open `PROGRESS.md` at the top and continue from the first unchecked item. If `PROGRESS.md` does not exist yet, start from step 0.
 
 > **Context:** You are working **inside the `agent-router` GitHub repo**.
-> The repo was initialised from a Flask/Connexion starter kit that is entirely
-> incompatible with this FastAPI project. P00 removes it and replaces it with
-> the correct scaffold. There is already one git commit.
+> Some copies of the repo may still contain a Flask/Connexion starter kit that
+> is entirely incompatible with this FastAPI project. Other copies may already
+> be reduced to the planning documents only. P00 reconciles the repo to the
+> correct scaffold in either case by deleting incompatible artifacts if present
+> and creating the required files if they are missing. There is already one git
+> commit.
 
 ## Todos
-- [ ] Delete `app_server/`, `api-spec.yaml`, `requirements.txt`
-- [ ] Rewrite `pyproject.toml` (all deps, tool config, Walmart uv index)
+- [ ] Delete `app_server/`, `api-spec.yaml`, `requirements.txt` if present
+- [ ] Create or rewrite `pyproject.toml` (all deps, tool config, Walmart uv index)
 - [ ] Update `.gitignore` (add `models/**`, `.env`, `.mypy_cache/`, db files)
 - [ ] Update `.pre-commit-config.yaml` (fix all `app_server/` refs, swap pyright → mypy)
-- [ ] Update `Dockerfile` (Python 3.12, uv, `/data` volume, fix coverage target)
-- [ ] Update `kitt.yml` (probes `/health` → `/healthz` + `/readyz`, memory/cpu, entrypoint)
-- [ ] Update `sr.yaml` (replace file/products URIs with agent-router API paths)
-- [ ] Replace `sonar-project.properties` (correct source paths and Python version)
-- [ ] Update `ccm/NON-PROD-1.0-ccm.yml` (replace `defaultFileStorage` config)
+- [ ] Create or update `Dockerfile` (Python 3.12, uv, `/data` volume, fix coverage target)
+- [ ] Create or update `kitt.yml` (probes `/health` → `/healthz` + `/readyz`, memory/cpu, entrypoint)
+- [ ] Create or update `sr.yaml` (replace file/products URIs with agent-router API paths)
+- [ ] Create or replace `sonar-project.properties` (correct source paths and Python version)
+- [ ] Create or update `ccm/NON-PROD-1.0-ccm.yml` (replace `defaultFileStorage` config)
 - [ ] Scaffold `agent_router/` package and all directory structure
 - [ ] Write `agent_router/main.py`, `agent_router/__init__.py`, `conftest.py`, `.env.example`
 - [ ] `uv sync` (generates `uv.lock`), `uv run pre-commit install`
 - [ ] Toolchain validation — ruff, mypy, pytest all exit 0
-- [ ] Create `PROGRESS.md`, record port-8080 deviation
+- [ ] Create `PROGRESS.md`, record the local-vs-deployment port split
 - [ ] `git add -A && git commit`
 
 
 ## What you are building
 A clean, runnable scaffold with no business logic - only correct structure, verified tooling, and aligned infrastructure. The Flask starter kit is gone.
-**Key architectural decision (record in PROGRESS.md):** The SDD defaults to port **3721**. WCNP (`kitt.yml`, `sr.yaml`, Istio) is already wired for **8080**.
-Port **8080 wins**. `Settings.port` keeps its default of 3721 so the design doc stays accurate; `kitt.yml` passes `PORT=8080` as an env var.
+**Key architectural decision (record in PROGRESS.md):** `Settings.port` remains **3721** for local/default execution. WCNP (`kitt.yml`, `sr.yaml`, Istio) deploys on **8080** via environment override.
+The docs should consistently treat **3721** as the local/default port and **8080** as the deployment/WCNP port.
 
 ## Steps
 
 ### Step 0 - Delete starter kit artifacts
 ```bash
+# If these artifacts exist in your copy of the repo, remove them.
 rm -rf app_server/
 rm -f api-spec.yaml requirements.txt
 ```
@@ -76,11 +80,13 @@ dev = [
     "pytest-timeout>=2.3",
     "pytest-cov>=5",
     "httpx>=0.27",
+    "asgi-lifespan>=2.1",
     "ruff>=0.4",
     "mypy>=1.10",
     "freezegun>=1.5",
     "pre-commit>=3.7",
     "pre-commit-hooks>=4.6",
+    "huggingface-hub>=0.24",
     "bandit>=1.7",
     "interrogate>=1.7",
     "xenon>=0.9",
@@ -186,7 +192,7 @@ Apply these targeted replacements. Do not rewrite the whole file.
 | `interrogate` | `-y app_server/`                |
 | `vulture`     | `app_server/ --min-confidence`  |
 
-### Step 4 - Update `Dockerfile`
+### Step 4 - Create or update the root `Dockerfile`
 
 Apply these targeted replacements.
 
@@ -195,8 +201,10 @@ Apply these targeted replacements.
 **b)** Insert uv installation and `/data` creation **before** `USER 10000`.
 Find the line `USER 10000` and insert above it:
 ```dockerfile
-# Install uv via Walmart PyPI mirror (must run as root before USER drop).
-RUN pip install uv
+# Install uv via pip pointed explicitly at the Walmart PyPI mirror.
+ARG PIP_INDEX_URL=https://pypi.ci.artifacts.walmart.com/artifactory/api/pypi/external-pypi/simple
+ARG PIP_TRUSTED_HOST=pypi.ci.artifacts.walmart.com
+RUN python -m pip install --index-url ${PIP_INDEX_URL} --trusted-host ${PIP_TRUSTED_HOST} uv
 # Create SQLite data volume mount point with correct ownership.
 RUN mkdir -p /data && chown 10000:10001 /data
 ```
@@ -229,7 +237,7 @@ VOLUME ["/data"]
 ENV DB_PATH=/data/agent-router.db
 ```
 
-### Step 5 - Update `kitt.yml`
+### Step 5 - Create or update `kitt.yml`
 **a)** `pythonEntryPointFile: app_server` → `pythonEntryPointFile: agent_router`
 
 **b)** Bump resource limits (fastembed loads 67MB ONNX model; 128Mi OOMKills):
@@ -266,7 +274,7 @@ readinessProbe:
 apmId: "0000"  # TODO: replace with real APM ID before first WCNP deployment
 ```
 
-### Step 6 - Update `sr.yaml`
+### Step 6 - Create or update `sr.yaml`
 
 Replace the entire `passthroughURIs:` list (from the first `- uri: "/ui/*` through the last entry before `# Uncomment below section`) with:
 ```yaml
@@ -306,7 +314,7 @@ sonar.python.version=3.12
 sonar.python.coverage.reportPaths=coverage.xml
 ```
 
-### Step 8 - Update `ccm/NON-PROD-1.0-ccm.yml`
+### Step 8 - Create or update `ccm/NON-PROD-1.0-ccm.yml`
 
 **a)** Under `configDefinitions.application.properties`, replace the `defaultFileStorage:` property block with:
 
@@ -405,17 +413,16 @@ configure_logging()
 ```python
 """Shared pytest fixtures for the agent-router test suite."""
 
-import tempfile
 from pathlib import Path
+from typing import Iterator
 
 import pytest
 
 
 @pytest.fixture
-def tmp_db_path() -> Path:
-    """Return a path to a fresh, empty temporary SQLite database file."""
-    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
-        return Path(f.name)
+def tmp_db_path(tmp_path: Path) -> Iterator[Path]:
+    """Return a path to a fresh temporary SQLite database under pytest cleanup."""
+    yield tmp_path / "agent-router-test.db"
 ```
 
 ### Step 13 - Write `.env.example`
@@ -425,7 +432,7 @@ def tmp_db_path() -> Path:
 
 LOG_LEVEL=info
 LOG_FORMAT=console
-PORT=8080
+PORT=3721
 EMBED_PROVIDER=mock
 DB_PATH=./data/agent-router.db
 EMBED_MODEL_PATH=./models/bge-small-en-v1.5
@@ -453,10 +460,10 @@ Copy `AGENT-ROUTER-PROGRESS-TEMPLATE.md` → `PROGRESS.md`, then edit:
 1. "Active Phase" → `P01 - Pydantic Schemas + Configuration`
 2. Check `[x]` P00 - Project Skeleton
 3. Update "Last Commit" message
-4. "Project Constants" table: `Service port | 3721` → `Service port | 8080`
+4. Confirm the "Project Constants" table reflects the split between local/default values and deployment overrides.
 5. "Key Decisions & Deviations" - replace `_none yet_` with:
-   - P00: Port 8080 chosen over SDD default 3721. WCNP/kitt.yml/sr.yaml are wired for 8080. Settings port default stays at 3721 so the design doc stays accurate; kitt.yml passes PORT=8080 at deploy time.
-   - P00: Deleted Flask/Connexion starter kit: app_server/, api-spec.yaml, requirements.txt. Repo was initialised from gtp-python-restservice-20.
+   - P00: Local/default port remains 3721 via `Settings.port`; WCNP/kitt.yml/sr.yaml deploy on 8080 via `PORT=8080`.
+   - P00: Deleted Flask/Connexion starter kit artifacts if present: app_server/, api-spec.yaml, requirements.txt. Repo was initialised from gpt-python-restservice-20.
    - P00: Replaced pyright/basedpyright pre-commit hook with mypy --strict. basedpyright was absent from dev deps and caused hook failures on every commit.
    - P00: uv index configured in [tool.uv] pointing at Walmart external-pypi mirror. uv.lock committed for reproducible CI/Docker builds.
 
@@ -473,7 +480,7 @@ git commit -m "feat: initialise project skeleton with tooling and empty structur
 - `uv run ruff check .` exits 0.
 - `uv run mypy agent_router/ --strict` exits 0.
 - `uv run pytest` → 0 tests collected, exits 0.
-- `PROGRESS.md` exists with `Active Phase: P01` and port-8080 deviation recorded.
+- `PROGRESS.md` exists with `Active Phase: P01` and the local-vs-deployment port split recorded.
 - `uv.lock` exists and is included in the git commit.
 - `git log --oneline` shows exactly 2 commits.
 

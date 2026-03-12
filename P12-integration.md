@@ -29,9 +29,10 @@ Covers: AC3, AC4, AC8.
 
 import asyncio
 import pytest
+from asgi_lifespan import LifespanManager
 from httpx import AsyncClient, ASGITransport
 from pathlib import Path
-from agent_router.main import app
+from agent_router.main import app, create_app
 from agent_router.config import get_settings, Settings
 
 @pytest.fixture
@@ -44,11 +45,14 @@ async def learning_client(tmp_db_path: Path):
         route_cache_ttl_s=0,  # Disable cache so bandit scores are live
     )
     app.dependency_overrides[get_settings] = lambda: s
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
-    app.dependency_overrides.clear()
+    try:
+        async with LifespanManager(app):
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as c:
+                yield c
+    finally:
+        app.dependency_overrides.clear()
 
 async def test_given_positive_history_for_a_and_negative_for_b_then_a_wins(
     learning_client,
@@ -124,32 +128,47 @@ async def test_given_bandit_state_persisted_when_reloaded_then_learning_preserve
     )
     # Session 1: train the bandit
     app.dependency_overrides[get_settings] = lambda: s
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        await c.put("/agents/persist-a", json={
-            "name": "A",
-            "description": "",
-            "tags": [],
-            "anchor_phrases": ["persistence test"],
-        })
-        for i in range(5):
-            r = await c.post("/route", json={"task": f"persistence task {i}"})
-            await c.post("/feedback", json={
-                "request_id": r.json()["request_id"],
-                "agent_id": "persist-a",
-                "outcome": "success",
-            })
-        await asyncio.sleep(0.3)
-        r_before = await c.post("/route", json={"task": "persistence test"})
-        score_before = r_before.json()["primary"]["confidence"]
-    # Session 2: reload from same DB (new AsyncClient = simulated restart)
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c2:
-        r_after = await c2.post("/route", json={"task": "persistence test"})
-        score_after = r_after.json()["primary"]["confidence"]
-    app.dependency_overrides.clear()
+    try:
+        async with LifespanManager(app):
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as c:
+                await c.put("/agents/persist-a", json={
+                    "name": "A",
+                    "description": "",
+                    "tags": [],
+                    "anchor_phrases": ["persistence test"],
+                })
+                for i in range(5):
+                    r = await c.post("/route", json={"task": f"persistence task {i}"})
+                    await c.post("/feedback", json={
+                        "request_id": r.json()["request_id"],
+                        "agent_id": "persist-a",
+                        "outcome": "success",
+                    })
+                await asyncio.sleep(0.3)
+                r_before = await c.post("/route", json={"task": "persistence test"})
+                score_before = r_before.json()["primary"]["confidence"]
+    finally:
+        app.dependency_overrides.clear()
+    # Session 2: fresh app instance against the same DB (simulated restart)
+    fresh_app = create_app()
+    fresh_app.dependency_overrides[get_settings] = lambda: Settings(
+        embed_provider="mock",
+        db_path=tmp_db_path,
+        bandit_update_interval_s=0.05,
+        bandit_update_batch_size=100,
+        route_cache_ttl_s=0,
+    )
+    try:
+        async with LifespanManager(fresh_app):
+            async with AsyncClient(
+                transport=ASGITransport(app=fresh_app), base_url="http://test"
+            ) as c2:
+                r_after = await c2.post("/route", json={"task": "persistence test"})
+                score_after = r_after.json()["primary"]["confidence"]
+    finally:
+        fresh_app.dependency_overrides.clear()
     assert abs(score_before - score_after) < 0.15, (
         f"Scores diverged after restart: before={score_before:.3f} after={score_after:.3f}"
     )

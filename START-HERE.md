@@ -8,13 +8,15 @@
 
 ## What you are building
 
-A production-ready **Agent Router** microservice built **inside this existing agent-router GitHub repo**. The repo was initialised from a Flask/Connexion starter kit (`gpt-python-restservice-20`) that is incompatible with this project. P00 deletes those artifacts and replaces them with the correct scaffold - all subsequent phases then build the actual service.
+A production-ready **Agent Router** microservice built **inside this existing agent-router GitHub repo**. Some copies of this repo may still contain artifacts from the Flask/Connexion starter kit (`gpt-python-restservice-20`) that originally seeded the project; other copies may already be reduced to the planning docs only. P00 reconciles the repo to the correct FastAPI scaffold in either case, deleting incompatible starter artifacts if they are still present and creating the required files if they are missing.
 
 The service routes LLM task requests to the best agent via semantic similarity + a Linear UCB bandit that learns from feedback.
 
 **Tech stack:** Python 3.12 • FastAPI • SQLite/aiosqlite • fastembed (ONNX) • numpy • Prometheus metrics • structlog • Alembic migrations • uv.
 
-**Walmart network note:** All `uv` and `pip` commands use the internal PyPI mirror configured in `[tool.uv]` in `pyproject.toml`. Do not pull from `ghcr.io`, `hub.docker.com`, or `huggingface.co` without the sysproxy env vars (`HTTP_PROXY=http://sysproxy.wal-mart.com:8080`).
+**Walmart network note:** `uv` uses the internal PyPI mirror configured in `[tool.uv]` in `pyproject.toml`. `pip` does **not** read `[tool.uv]`; when using `pip`, pass the Walmart mirror explicitly (for example with `--index-url` and `--trusted-host`). Do not pull from `ghcr.io`, `hub.docker.com`, or `huggingface.co` without the sysproxy env vars (`HTTP_PROXY=http://sysproxy.wal-mart.com:8080`).
+
+**Shell note:** Unless a phase says otherwise, shell snippets are written in **bash-style syntax**. If you are operating from Windows/PowerShell, translate them to the PowerShell equivalent or run them inside a POSIX-compatible shell.
 
 ## Your workflow
 
@@ -41,7 +43,7 @@ Read phase file → Write failing tests → Implement → All tests pass
 | `P10-feedback.md` | Feedback endpoint + async bandit update loop |
 | `P11-hardening.md` | Rate limiting, graceful shutdown, timeouts, readyz |
 | `P12-integration.md` | Learning loop integration test |
-| `P13-acceptance.md` | Full acceptance criteria test suite (19 criteria) |
+| `P13-acceptance.md` | Acceptance criteria suite for currently specified ACs; documents remaining AC gaps |
 | `P14-docker.md` | Docker, CI, README |
 | `P15-eval.md` | Eval harness + HTML presentation report |
 

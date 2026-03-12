@@ -20,26 +20,29 @@ Read `PROGRESS.md` – If Active Phase is P14, check your Todo tool and continue
 ## What you are building
 A shippable Docker image, docker-compose for local dev, a CI pipeline, and a README a new developer can follow from zero to running in under 10 minutes.
 
+**Dockerfile split:** P00 owns the **root `Dockerfile`** used for the main deployment/WCNP path on port 8080. This phase adds **`deploy/Dockerfile`** as a separate local-dev/CI image that runs on port 3721.
+
 ### `deploy/Dockerfile`
 
 > **Walmart network note:** `ghcr.io` is an external registry that is blocked
-> on Walmart's network during `docker build`. Install `uv` via `pip` instead,
-> which routes through the Walmart PyPI mirror already configured in
+> on Walmart's network during `docker build`. Install `uv` via `pip`, but point
+> `pip` explicitly at the Walmart mirror — `pip` does **not** read
 > `pyproject.toml [tool.uv]`.
 
 ```dockerfile
 FROM python:3.12-slim
 WORKDIR /app
-# Install uv via PyPI (routes through Walmart mirror configured in pyproject.toml)
-RUN pip install uv
-# Dependencies (cached; only invalidated on lockfile change)
-COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev
-
+# Install uv via pip using the Walmart mirror explicitly.
+ARG PIP_INDEX_URL=https://pypi.ci.artifacts.walmart.com/artifactory/api/pypi/external-pypi/simple
+ARG PIP_TRUSTED_HOST=pypi.ci.artifacts.walmart.com
+RUN python -m pip install --index-url ${PIP_INDEX_URL} --trusted-host ${PIP_TRUSTED_HOST} uv
 # Application code
+COPY pyproject.toml uv.lock ./
 COPY agent_router/ ./agent_router/
 COPY migrations/ ./migrations/
 COPY alembic.ini ./
+# Project source is present before uv installs the local package.
+RUN uv sync --frozen --no-dev
 RUN mkdir -p /data
 VOLUME ["/data"]
 ENV DB_PATH=/data/agent-router.db
@@ -62,13 +65,13 @@ CMD ["uv", "run", "gunicorn",
 services:
   agent-router:
     build:
-      context: .
+      context: ..
       dockerfile: deploy/Dockerfile
     ports:
       - "3721:3721"
     volumes:
-      - ./data:/data
-      - ./models:/app/models:ro
+      - ../data:/data
+      - ../models:/app/models:ro
     environment:
       EMBED_PROVIDER: mock
       LOG_LEVEL: info
@@ -87,6 +90,11 @@ services:
 ```
 
 ### `.github/workflows/ci.yml`
+
+> **CI network note:** the `uv sync` commands below assume a Walmart-internal
+> runner that can reach the internal mirror configured in `pyproject.toml [tool.uv]`.
+> If you run this workflow on public GitHub-hosted runners, override the index
+> URL to public PyPI (or a reachable mirror) instead of relying on the internal one.
 ```yaml
 name: CI
 on:
@@ -141,7 +149,12 @@ jobs:
             -e EMBED_PROVIDER=mock \
             -p 3721:3721 \
             agent-router:ci
-          sleep 5
+          for i in $(seq 1 20); do
+            if curl -fsS http://localhost:3721/healthz; then
+              break
+            fi
+            sleep 2
+          done
           curl -f http://localhost:3721/healthz
           docker stop ar-test
 ```
@@ -149,7 +162,7 @@ jobs:
 ## `README.md`
 Write 8 sections (each under 30 lines):
 1. **What it is** – one paragraph: problem it solves, not marketing.
-2. **Quickstart** – `docker compose up -d` → `curl localhost:3721/healthz`.
+2. **Quickstart** – `docker compose -f deploy/docker-compose.yml up -d` → `curl localhost:3721/healthz`.
 3. **Register an agent** – complete `curl PUT /agents/:id` example.
 4. **Make a routing decision** – complete `curl POST /route` example.
 5. **Submit feedback** – complete `curl POST /feedback` example.
@@ -188,7 +201,12 @@ download-model:
 docker build -f deploy/Dockerfile -t agent-router:local .
 # Smoke test
 docker run -d --name ar-smoke -e EMBED_PROVIDER=mock -p 3721:3721 agent-router:local
-sleep 5
+for i in $(seq 1 20); do
+  if curl -fsS http://localhost:3721/healthz; then
+    break
+  fi
+  sleep 2
+done
 curl -f http://localhost:3721/healthz
 curl -f http://localhost:3721/readyz
 docker stop ar-smoke && docker rm ar-smoke

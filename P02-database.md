@@ -94,6 +94,16 @@ async def test_given_feedback_table_when_duplicate_request_id_inserted_then_igno
             assert row is not None and row[0] == 1
 
 
+async def test_given_feedback_table_when_schema_inspected_then_processed_at_exists(
+    tmp_db_path: Path,
+) -> None:
+    await run_migrations(tmp_db_path)
+    async with aiosqlite.connect(tmp_db_path) as conn:
+        async with conn.execute("PRAGMA table_info(feedback)") as cur:
+            cols = {row[1] async for row in cur}
+    assert "processed_at" in cols
+
+
 async def test_given_db_path_when_get_db_conn_called_then_returns_connection(
     tmp_db_path: Path,
 ) -> None:
@@ -162,7 +172,7 @@ Create these 6 tables:
 | `routing_log` | `id TEXT PK`, `request_id TEXT UNIQUE`, `task TEXT`, `chosen_agent_id TEXT`, `strategy TEXT`, `confidence REAL`, `latency_ms REAL`, `created_at TEXT` |
 | `routing_log_alternatives` | `id TEXT PK`, `routing_log_id TEXT FK→routing_log(id)`, `agent_id TEXT`, `score REAL`, `rank INT` |
 | `bandit_state` | `agent_id TEXT PK`, `a_matrix BLOB NOT NULL`, `b_vector BLOB NOT NULL`, `dims TEXT NOT NULL` |
-| `feedback` | `id TEXT PK`, `request_id TEXT UNIQUE`, `agent_id TEXT`, `outcome TEXT`, `reward REAL`, `latency_ms REAL`, `created_at TEXT` |
+| `feedback` | `id TEXT PK`, `request_id TEXT UNIQUE`, `agent_id TEXT`, `outcome TEXT`, `reward REAL`, `latency_ms REAL`, `created_at TEXT`, `processed_at TEXT NULL` |
 
 ## Verify and commit
 
@@ -178,7 +188,7 @@ git commit -m "feat: add SQLite database layer and initial Alembic migration"
 ---
 
 ## Done when
-- All 5 db tests pass.
+- All 6 db tests pass.
 - `run_migrations` called twice on the same database does not raise.
 - `feedback.request_id` UNIQUE constraint is enforced (tested).
 

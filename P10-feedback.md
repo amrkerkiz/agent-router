@@ -68,6 +68,7 @@ def test_given_extreme_reward_when_computed_then_clipped(settings) -> None:
 ```python
 import pytest
 import aiosqlite
+from asgi_lifespan import LifespanManager
 from httpx import AsyncClient, ASGITransport
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
@@ -78,17 +79,20 @@ from agent_router.config import get_settings, Settings
 async def feedback_client(tmp_db_path: Path):
     s = Settings(embed_provider="mock", db_path=tmp_db_path)
     app.dependency_overrides[get_settings] = lambda: s
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        await c.put("/agents/coder", json={
-            "name": "Coder",
-            "description": "Writes code",
-            "tags": [],
-            "anchor_phrases": ["write code"],
-        })
-        yield c
-    app.dependency_overrides.clear()
+    try:
+        async with LifespanManager(app):
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as c:
+                await c.put("/agents/coder", json={
+                    "name": "Coder",
+                    "description": "Writes code",
+                    "tags": [],
+                    "anchor_phrases": ["write code"],
+                })
+                yield c
+    finally:
+        app.dependency_overrides.clear()
 
 async def test_given_unknown_request_id_when_feedback_submitted_then_404(
     feedback_client,
@@ -134,7 +138,7 @@ async def test_given_stale_routing_log_when_feedback_submitted_then_410(
     old_ts = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
     async with aiosqlite.connect(tmp_db_path) as conn:
         await conn.execute(
-            "UPDATE routing_log SET created_at = ? WHERE id = ?",
+            "UPDATE routing_log SET created_at = ? WHERE request_id = ?",
             (old_ts, request_id),
         )
         await conn.commit()
@@ -150,6 +154,9 @@ async def test_given_stale_routing_log_when_feedback_submitted_then_410(
 
 ### agent_router/feedback.py
 ```python
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+
 def compute_reward(
     outcome: OutcomeEnum,
     latency_ms: float | None,
@@ -162,12 +169,23 @@ def compute_reward(
     """
 
 async def feedback_processor_loop(
-    db_factory: Callable, bandit: LinUCBBandit, settings: Settings
+    db_factory: Callable[[], AbstractAsyncContextManager[aiosqlite.Connection]],
+    bandit: LinUCBBandit,
+    embedder: EmbedderBase,
+    settings: Settings,
 ) -> None:
     """
     Wake every bandit_update_interval_s seconds.
-    Query up to bandit_update_batch_size unprocessed feedback rows.
-    For each row: compute_reward → bandit.update() – persist, mark processed_at.
+    Query up to bandit_update_batch_size feedback rows WHERE processed_at IS NULL,
+    joined to routing_log on request_id so you can recover the original task text.
+    Keep bandit-state persistence and feedback-row marking in the same DB transaction
+    so a crash cannot double-apply feedback after restart.
+    For each row:
+    1. compute_reward(...)
+    2. task_vec = await embedder.embed(routing_log.task)
+    3. bandit.update(agent_id, task_vec, reward)
+    4. persist the updated bandit state using the same DB connection/transaction
+    5. mark processed_at in that same transaction
     Update metrics: feedback_queue_depth gauge.
     Sleep until next cycle.
     """
@@ -191,7 +209,11 @@ bandit_update_batch_size: int = 50
 3. `INSERT OR IGNORE INTO feedback (...)` – idempotent
 4. If no rows affected → set `queued_for_processing=False`
 5. Return `FeedbackAck(accepted=True, queued_for_processing=...)`
-6. Start `feedback_processor_loop` as `asyncio.create_task` in lifespan
+6. Start `feedback_processor_loop` as `asyncio.create_task` in lifespan, passing:
+   - `db_factory=lambda: get_db_conn(app.state.settings.db_path)`
+   - the `bandit` instance stored on `app.state`
+   - the same `embedder` instance used by `/route`
+   - `settings=app.state.settings`
 
 ## Verify and commit
 ```bash

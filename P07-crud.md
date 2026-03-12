@@ -27,17 +27,26 @@ Four endpoints fully wired to SQLite and the `SemanticScorer`. Anchor re-embeddi
 
 ```python
 import pytest
+from asgi_lifespan import LifespanManager
 from httpx import AsyncClient, ASGITransport
+from pathlib import Path
 
 from agent_router.main import app
+from agent_router.config import get_settings, Settings
 
 
 @pytest.fixture
-async def test_client():
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
+async def test_client(tmp_db_path: Path):
+    settings = Settings(embed_provider="mock", db_path=tmp_db_path)
+    app.dependency_overrides[get_settings] = lambda: settings
+    try:
+        async with LifespanManager(app):
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as c:
+                yield c
+    finally:
+        app.dependency_overrides.clear()
 
 
 async def test_given_no_agents_when_get_agents_called_then_empty_list(
@@ -125,12 +134,13 @@ async def test_given_invalid_regex_in_rules_when_put_then_422_and_old_rules_pres
 
 Changes to `agent_router/main.py`:
 1. Add `run_migrations(settings.db_path)` to the lifespan startup block (call it before setting `app.state.ready = True`).
-2. Wire the 4 CRUD endpoints to `get_db_conn`.
-3. On `PUT /agents/{agent_id}`: after the DB write, spawn a background task:
+2. Update the earlier `tests/unit/test_main.py` fixture from P03 to use `tmp_db_path` + `Settings(db_path=tmp_db_path, embed_provider="mock")` with `app.dependency_overrides[get_settings]`, so lifespan migrations do not depend on a pre-existing `./data/` directory.
+3. Wire the 4 CRUD endpoints to `get_db_conn`.
+4. On `PUT /agents/{agent_id}`: after the DB write, spawn a background task:
 ```python
 asyncio.create_task(semantic_scorer.update_agent(agent))
 ```
-4. On `PUT /agents/rules`: validate all regex patterns **before** writing to DB. If any regex is invalid, return 422 and leave the existing rules untouched.
+5. On `PUT /agents/rules`: validate all regex patterns **before** writing to DB. If any regex is invalid, return 422 and leave the existing rules untouched.
 
 ### Agent schema for the PUT body
 Add `AgentUpsert` to `schemas.py`:

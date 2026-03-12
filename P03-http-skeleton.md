@@ -11,7 +11,7 @@ Read `PROGRESS.md`. If Active Phase is P03, check your todo tool and continue fr
 - [ ] Write `tests/unit/test_main.py` - run, confirm tests FAIL
 - [ ] Write `tests/unit/test_metrics.py` - run, confirm tests FAIL
 - [ ] Implement `agent_router/metrics.py` (7 Prometheus metrics as module-level singletons)
-- [ ] Implement `agent_router/main.py` (Lifespan, middleware, SIGTERM, 9 routes)
+- [ ] Implement `agent_router/main.py` (Lifespan, middleware, server-owned shutdown coordination hooks, 9 routes)
 - [ ] `/healthz` returns 200; `/readyz` returns JSON; `/metrics` returns Prometheus text
 - [ ] `mypy --strict` + `ruff` pass
 - [ ] Update `PROGRESS.md` → P03 [x], Active Phase → P04
@@ -22,7 +22,8 @@ A running FastAPI server with:
 - All 9 endpoints registered (some stubbed with `501`)
 - Request-ID middleware injecting `X-Request-ID`
 - Lifespan handler (`app.state.ready`)
-- SIGTERM handler (sets `app.state.ready = False`)
+- Override-aware settings resolved into `app.state.settings` during lifespan startup
+- Shutdown coordination handled through lifespan/server hooks owned by the ASGI server
 - Prometheus metrics module imported at startup
 
 ## Write tests first
@@ -31,15 +32,26 @@ A running FastAPI server with:
 
 ```python
 import pytest
+from pathlib import Path
+from asgi_lifespan import LifespanManager
 from httpx import AsyncClient, ASGITransport
 
 from agent_router.main import app
+from agent_router.config import get_settings, Settings
 
 
 @pytest.fixture
-async def client():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        yield c
+async def client(tmp_db_path: Path):
+    settings = Settings(embed_provider="mock", db_path=tmp_db_path)
+    app.dependency_overrides[get_settings] = lambda: settings
+    try:
+        async with LifespanManager(app):
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as c:
+                yield c
+    finally:
+        app.dependency_overrides.clear()
 
 
 async def test_given_server_running_when_health_called_then_200(client) -> None:
@@ -99,6 +111,7 @@ async def test_given_get_rules_when_called_then_returns_list(client) -> None:
 ### `tests/unit/test_metrics.py`
 
 ```python
+import agent_router.main  # noqa: F401  # ensures metrics registration side effects run
 from prometheus_client import REGISTRY
 
 
@@ -160,30 +173,41 @@ feedback_queue_depth = Gauge(
 
 ### `agent_router/main.py`
 1. Import `metrics` at the top (ensures Prometheus registration at startup)
-2. Lifespan:
+2. Expose an application factory and keep `app = create_app()` at module scope.
+3. Lifespan:
 ```python
+def _resolve_settings(app: FastAPI) -> Settings:
+    provider = app.dependency_overrides.get(get_settings, get_settings)
+    return provider()
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.ready = False
+    app.state.shutting_down = False
+    app.state.inflight_requests = 0
+    app.state.settings = _resolve_settings(app)
     # startup work (logging, later: db init, embedder warmup)
     app.state.ready = True
     yield
     app.state.ready = False
 ```
 
-3. SIGTERM handler:
+4. `create_app()` should build the FastAPI instance, register middleware/routes,
+   and return it. Keep:
 ```python
-import signal
-
-def _handle_sigterm(*args: Any) -> None:
-    app.state.ready = False
-
-signal.signal(signal.SIGTERM, _handle_sigterm)
+app = create_app()
 ```
 
-4. Request-ID middleware (add `uuid4` to every response as `X-Request-ID`)
-5. All 9 routes (stub `POST /route`, `POST /feedback`, `PUT /agents/{id}`, `PUT /agents/rules` with `501` until later phases wire them)
-6. Mount Prometheus:
+5. Shutdown coordination:
+```python
+# Do not register signal.signal(...) in application code.
+# Let Uvicorn/Gunicorn own SIGTERM delivery and call your application
+# shutdown hook from lifespan/shutdown handling instead.
+```
+
+6. Request-ID middleware (add `uuid4` to every response as `X-Request-ID`)
+7. All 9 routes (stub `POST /route`, `POST /feedback`, `PUT /agents/{id}`, `PUT /agents/rules` with `501` until later phases wire them)
+8. Mount Prometheus:
 ```python
 app.mount("/metrics", make_asgi_app())
 ```

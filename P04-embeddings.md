@@ -154,14 +154,21 @@ def build_embedder(settings: Settings) -> CachedEmbedder:
     """Factory: mock → MockEmbedder, onnx_local → FastEmbedder."""
 ```
 
-**Loguru bridge (required for `FastEmbedder`):**
-Add this in `build_embedder` before constructing `FastEmbedder`, otherwise fastembed emits duplicate log lines via its loguru transitive dependency:
+**Optional loguru bridge (only if `loguru` is importable in your environment):**
+Do **not** add a direct `loguru` dependency just for this. If fastembed emits duplicate
+log lines in your environment, guard the bridge behind an optional import:
 
 ```python
-from loguru import logger as _loguru
 import logging
-_loguru.remove()
-_loguru.add(logging.getLogger("fastembed").info)
+
+try:
+    from loguru import logger as _loguru
+except ImportError:
+    _loguru = None
+
+if _loguru is not None:
+    _loguru.remove()
+    _loguru.add(lambda message: logging.getLogger("fastembed").info(str(message).rstrip()))
 ```
 
 **TTL expiry tests:** use `freezegun.freeze_time(auto_tick_seconds=N)` to advance the clock. Do NOT use `time-machine` - it patches `CLOCK_REALTIME` only, not `time.monotonic()`, which cashews uses internally.
