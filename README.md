@@ -62,7 +62,9 @@ Outcomes: `success`, `failure`, `escalated`, `skipped`. The bandit updates its w
 | Variable | Default | Description |
 |---|---|---|
 | `EMBED_PROVIDER` | `mock` | `mock` (tests) or `onnx_local` (production) |
-| `DB_PATH` | `./data/agent-router.db` | SQLite database path |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./data/agent-router.db` | Async database URL; use `postgresql+asyncpg://...` for PostgreSQL |
+| `DB_PATH` | `./data/agent-router.db` | Legacy SQLite path fallback when `DATABASE_URL` is unset |
+| `REDIS_URL` | `mem://` | Cache backend URL; use `redis://...` for shared Redis caching |
 | `PORT` | `3721` | HTTP port |
 | `ROUTE_ALPHA_SEMANTIC` | `0.5` | Weight for semantic score in routing blend |
 | `ROUTE_ALPHA_BANDIT` | `0.5` | Weight for bandit UCB score in routing blend |
@@ -113,5 +115,6 @@ This downloads `BAAI/bge-small-en-v1.5` (~25 MB) into `./models/bge-small-en-v1.
 
 - **Routing pipeline**: rule check → embed → semantic score → bandit UCB → weighted blend → cache
 - **Learning**: async background loop drains feedback rows every 5 s and updates per-agent LinUCB state
-- **Persistence**: SQLite via aiosqlite + Alembic migrations; bandit state stored as binary blobs
+- **Persistence**: SQLAlchemy async connections with Alembic migrations; SQLite remains the default local fallback and PostgreSQL is supported via `DATABASE_URL`
+- **Caching**: Cashews-backed embedding and route caches with `mem://` by default or Redis via `REDIS_URL`
 - **Metrics**: Prometheus counters and histograms at `GET /metrics`

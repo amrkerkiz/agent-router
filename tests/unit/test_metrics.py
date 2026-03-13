@@ -9,6 +9,7 @@ def test_all_required_metrics_are_registered() -> None:
         "agent_router_requests_total",
         "agent_router_request_latency_ms",
         "agent_router_cache_hits_total",
+        "agent_router_route_cache_lookups_total",
         "agent_router_embed_latency_ms",
         "agent_router_routings_total",
         "agent_router_bandit_updates_total",

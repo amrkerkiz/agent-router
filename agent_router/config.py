@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 from pathlib import Path
+from urllib.parse import urlparse
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -19,7 +20,9 @@ class Settings(BaseSettings):
     )
 
     port: int = 3721
+    database_url: str | None = None
     db_path: Path = Path("./data/agent-router.db")
+    redis_url: str | None = None
     embed_provider: str = "mock"
     embed_model_name: str = "BAAI/bge-small-en-v1.5"
     embed_model_path: Path = Path("./models/bge-small-en-v1.5")
@@ -63,6 +66,40 @@ class Settings(BaseSettings):
         if self.embed_provider == "onnx_local" and not self.embed_model_path.exists():
             raise ValueError("embed_model_path does not exist")
         return self
+
+    @model_validator(mode="after")
+    def validate_database_url(self) -> Settings:
+        """Ensure the configured database backend is one of the supported async drivers."""
+        if self.database_url is None:
+            return self
+        scheme = urlparse(self.database_url).scheme
+        if scheme not in {"sqlite+aiosqlite", "postgresql+asyncpg"}:
+            raise ValueError("database_url must use sqlite+aiosqlite or postgresql+asyncpg")
+        return self
+
+    @property
+    def resolved_database_url(self) -> str:
+        """Return the configured database URL, defaulting to the local SQLite database."""
+        if self.database_url is not None:
+            return self.database_url
+        return f"sqlite+aiosqlite:///{self.db_path.as_posix()}"
+
+    @property
+    def resolved_cache_url(self) -> str:
+        """Return the configured cache backend URL, defaulting to in-memory caching."""
+        if self.redis_url is not None:
+            return self.redis_url
+        return "mem://"
+
+    @property
+    def database_backend(self) -> str:
+        """Return the configured database backend name."""
+        return urlparse(self.resolved_database_url).scheme
+
+    @property
+    def cache_backend(self) -> str:
+        """Return the configured cache backend name."""
+        return urlparse(self.resolved_cache_url).scheme
 
 
 @functools.lru_cache(maxsize=1)

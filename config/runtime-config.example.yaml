@@ -3,9 +3,12 @@
 # This file is a reference example only. Copy these keys into your ConfigMap,
 # secret manager, or CI/CD environment variables; it is not auto-loaded.
 PORT: "8080"
-DB_PATH: "/data/agent-router.db"
+DATABASE_URL: "postgresql+asyncpg://agent_router:agent_router@postgres:5432/agent_router"
+REDIS_URL: "redis://redis:6379/0"
 EMBED_PROVIDER: "mock"
 BANDIT_ALPHA: "0.2"
+# SQLite remains available for local development if you prefer file-backed storage:
+# DB_PATH: "/data/agent-router.db"
 # To use local ONNX embeddings instead of the mock provider:
 # EMBED_PROVIDER: "onnx_local"
 # EMBED_MODEL_PATH: "/opt/app/models/bge-small-en-v1.5"

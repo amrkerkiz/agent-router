@@ -205,6 +205,7 @@ async def test_ac16_metrics_exposes_all_required_prometheus_counters(
         b"agent_router_requests_total",
         b"agent_router_request_latency_ms",
         b"agent_router_cache_hits_total",
+        b"agent_router_route_cache_lookups_total",
         b"agent_router_embed_latency_ms",
         b"agent_router_routings_total",
         b"agent_router_bandit_updates_total",

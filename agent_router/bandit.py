@@ -5,11 +5,11 @@ from __future__ import annotations
 import logging
 import math
 
-import aiosqlite
 import numpy as np
 import numpy.typing as npt
 
 from agent_router import metrics
+from agent_router.db import DatabaseConnection
 
 _logger = logging.getLogger(__name__)
 
@@ -105,7 +105,7 @@ class LinUCBBandit:
         A += np.outer(x, x)
         b += reward * x
 
-    async def persist_to_db(self, conn: aiosqlite.Connection, agent_id: str) -> None:
+    async def persist_to_db(self, conn: DatabaseConnection, agent_id: str) -> None:
         """Upsert A and b as numpy tobytes() BLOBs into bandit_state table."""
         A, b = self._get_state(agent_id)
         dims_str = f"{A.shape[0]},{A.shape[1]}"
@@ -120,7 +120,7 @@ class LinUCBBandit:
         )
         await conn.commit()
 
-    async def load_from_db(self, conn: aiosqlite.Connection) -> None:
+    async def load_from_db(self, conn: DatabaseConnection) -> None:
         """Load all agent states from bandit_state table."""
         rows = await conn.execute_fetchall(
             "SELECT agent_id, a_matrix, b_vector, dims FROM bandit_state"

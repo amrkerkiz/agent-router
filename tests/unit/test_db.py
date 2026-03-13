@@ -2,17 +2,20 @@ from pathlib import Path
 
 import aiosqlite
 
-from agent_router.db import get_db_conn, init_db, run_migrations
+from agent_router.db import get_db_conn, run_migrations
 
 
 async def test_given_fresh_db_when_init_called_then_wal_mode_enabled(
     tmp_db_path: Path,
 ) -> None:
-    async with aiosqlite.connect(tmp_db_path) as conn:
-        await init_db(conn)
-        async with conn.execute("PRAGMA journal_mode") as cur:
-            row = await cur.fetchone()
-            assert row is not None and row[0] == "wal"
+    async with get_db_conn(tmp_db_path):
+        pass
+    async with (
+        aiosqlite.connect(tmp_db_path) as conn,
+        conn.execute("PRAGMA journal_mode") as cur,
+    ):
+        row = await cur.fetchone()
+        assert row is not None and row[0] == "wal"
 
 
 async def test_given_fresh_db_when_migrations_run_then_all_six_tables_exist(
@@ -80,6 +83,5 @@ async def test_given_db_path_when_get_db_conn_called_then_returns_connection(
 ) -> None:
     async with get_db_conn(tmp_db_path) as conn:
         assert conn is not None
-        async with conn.execute("SELECT 1") as cur:
-            row = await cur.fetchone()
-            assert row == (1,)
+        row = await conn.execute_fetchone("SELECT 1")
+        assert row == (1,)
