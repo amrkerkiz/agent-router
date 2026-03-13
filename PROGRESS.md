@@ -1,7 +1,7 @@
 # Agent Router Progress
 
-Active Phase: P06 - Semantic Scorer
-Last Commit: feat: add Rule Engine with all five rule types and hot-reload support
+Active Phase: P07 - Agent + Rule CRUD
+Last Commit: feat: add SemanticScorer with cosine similarity and anchor embeddings
 Active Stream: shared-base
 Branch: shared-base
 
@@ -13,7 +13,7 @@ Branch: shared-base
 - [x] P03 - FastAPI Skeleton + Prometheus Metrics
 - [x] P04 - Embedding Layer
 - [x] P05 - Rule Engine
-- [ ] P06 - Semantic Scorer
+- [x] P06 - Semantic Scorer
 - [ ] P07 - Agent + Rule CRUD
 - [ ] P08 - LinUCB Bandit
 - [ ] P09 - Route Pipeline
