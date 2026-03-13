@@ -7,6 +7,7 @@ import logging
 from collections.abc import Callable, Iterable
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
+from typing import cast
 
 from agent_router import metrics
 from agent_router.bandit import LinUCBBandit
@@ -74,12 +75,12 @@ async def _process_feedback_batch(
     """Update bandit weights for a batch of feedback rows and mark them processed."""
     processed_ids: list[str] = []
     for row in rows:
-        feedback_id: str = row[0]
-        agent_id: str = row[1]
-        outcome = OutcomeEnum(row[2])
-        latency_ms: float | None = row[3]
-        quality_score: float | None = row[4]
-        task: str = row[5]
+        feedback_id = cast(str, row[0])
+        agent_id = cast(str, row[1])
+        outcome = OutcomeEnum(cast(str, row[2]))
+        latency_ms = cast(float | None, row[3])
+        quality_score = cast(float | None, row[4])
+        task = cast(str, row[5])
         reward = compute_reward(outcome, latency_ms, quality_score, settings)
         task_vec = await embedder.embed(task)
         bandit.update(agent_id, task_vec, reward)

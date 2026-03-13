@@ -11,7 +11,7 @@ from typing import Any
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
-from sqlalchemy.engine import Result
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from agent_router.config import Settings
@@ -70,7 +70,7 @@ class DatabaseConnection:
 
     async def execute(
         self, sql: str, params: Mapping[str, Any] | Sequence[Any] | None = None
-    ) -> Result[Any]:
+    ) -> CursorResult[Any]:
         query, bound_params = _normalise_query(sql, params)
         return await self._conn.execute(text(query), bound_params)
 
@@ -89,7 +89,7 @@ class DatabaseConnection:
     async def commit(self) -> None:
         await self._conn.commit()
 
-    async def exec_driver_sql(self, sql: str) -> Result[Any]:
+    async def exec_driver_sql(self, sql: str) -> CursorResult[Any]:
         return await self._conn.exec_driver_sql(sql)
 
 

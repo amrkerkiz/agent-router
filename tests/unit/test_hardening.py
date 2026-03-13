@@ -53,12 +53,15 @@ async def test_given_server_ready_when_readyz_called_then_components_present(
 async def test_given_database_check_fails_when_readyz_called_then_503(
     client: AsyncClient,
 ) -> None:
-    with mock.patch(
-        "agent_router.main._database_component_status",
-        return_value={"backend": "sqlite+aiosqlite", "status": "error"},
-    ), mock.patch(
-        "agent_router.main._cache_component_status",
-        return_value={"backend": "mem", "status": "ok"},
+    with (
+        mock.patch(
+            "agent_router.main._database_component_status",
+            return_value={"backend": "sqlite+aiosqlite", "status": "error"},
+        ),
+        mock.patch(
+            "agent_router.main._cache_component_status",
+            return_value={"backend": "mem", "status": "ok"},
+        ),
     ):
         app.state.ready = True
         r = await client.get("/readyz")

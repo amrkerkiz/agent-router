@@ -11,6 +11,7 @@ from time import perf_counter
 from typing import Any, cast
 from uuid import uuid4
 
+from cashews import cache
 from fastapi import Body, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -22,7 +23,7 @@ from agent_router import metrics
 from agent_router.bandit import LinUCBBandit
 from agent_router.config import Settings, get_settings
 from agent_router.db import close_all_engines, get_db_conn, run_migrations
-from agent_router.embed import build_embedder, cache, configure_cache
+from agent_router.embed import build_embedder, configure_cache
 from agent_router.feedback import feedback_processor_loop
 from agent_router.router import (
     RouteLogEntry,
@@ -300,9 +301,7 @@ def create_app() -> FastAPI:
         return JSONResponse(
             {"status": overall, "components": components},
             status_code=(
-                status.HTTP_200_OK
-                if overall == "ok"
-                else status.HTTP_503_SERVICE_UNAVAILABLE
+                status.HTTP_200_OK if overall == "ok" else status.HTTP_503_SERVICE_UNAVAILABLE
             ),
         )
 
