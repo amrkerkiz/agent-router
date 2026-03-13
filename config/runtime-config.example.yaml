@@ -9,6 +9,7 @@ EMBED_PROVIDER: "mock"
 BANDIT_ALPHA: "0.2"
 # SQLite remains available for local development if you prefer file-backed storage:
 # DB_PATH: "/data/agent-router.db"
-# To use local ONNX embeddings instead of the mock provider:
+# To use local ONNX embeddings in deployments, provision the model files in the
+# container and then set:
 # EMBED_PROVIDER: "onnx_local"
 # EMBED_MODEL_PATH: "/opt/app/models/bge-small-en-v1.5"

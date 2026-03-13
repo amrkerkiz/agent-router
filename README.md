@@ -7,9 +7,12 @@ A FastAPI microservice that routes tasks to the best-matching AI agent using sem
 ## Quickstart
 
 ```bash
+make download-model
 docker compose -f deploy/docker-compose.yml up -d
 curl http://localhost:3721/healthz
 # {"status":"alive"}
+curl http://localhost:3721/readyz
+# {"status":"ok","components":{"embedding":{"provider":"onnx_local","status":"ok"},...}}
 ```
 
 ---
@@ -61,7 +64,7 @@ Outcomes: `success`, `failure`, `escalated`, `skipped`. The bandit updates its w
 
 | Variable | Default | Description |
 |---|---|---|
-| `EMBED_PROVIDER` | `mock` | `mock` (tests) or `onnx_local` (production) |
+| `EMBED_PROVIDER` | auto-detects `onnx_local` when the local model is present, otherwise `mock` | `mock` (tests) or `onnx_local` (production) |
 | `DATABASE_URL` | `sqlite+aiosqlite:///./data/agent-router.db` | Async database URL; use `postgresql+asyncpg://...` for PostgreSQL |
 | `DB_PATH` | `./data/agent-router.db` | Legacy SQLite path fallback when `DATABASE_URL` is unset |
 | `REDIS_URL` | `mem://` | Cache backend URL; use `redis://...` for shared Redis caching |
@@ -101,13 +104,13 @@ make typecheck
 
 ## Download the ONNX model
 
-Required only when `EMBED_PROVIDER=onnx_local`:
+Required when you want `onnx_local` explicitly, or when you want the default auto-detect path to pick the real embedder because the model directory is present:
 
 ```bash
 make download-model
 ```
 
-This downloads `BAAI/bge-small-en-v1.5` (~25 MB) into `./models/bge-small-en-v1.5/`. Set proxy or mirror environment variables before running if your network requires them.
+This downloads `BAAI/bge-small-en-v1.5` (~25 MB) into `./models/bge-small-en-v1.5/`. If `EMBED_PROVIDER` is left unset, the app auto-detects `onnx_local` when that directory exists and otherwise falls back to `mock`. The Docker Compose stack mounts this directory into the container and sets `EMBED_PROVIDER=onnx_local`, so `make download-model` is required before `docker compose -f deploy/docker-compose.yml up -d`. Set proxy or mirror environment variables before running if your network requires them.
 
 ---
 

@@ -54,7 +54,7 @@ class MockEmbedder:
 
 
 class FastEmbedder:
-    """Production: fastembed.TextEmbedding("BAAI/bge-small-en-v1.5").
+    """Production embedder backed by fastembed.
 
     - fastembed bundles onnxruntime; do NOT import onnxruntime directly.
     - TextEmbedding.embed() is synchronous - call via asyncio.to_thread().
@@ -62,14 +62,14 @@ class FastEmbedder:
     - Raise FileNotFoundError at __init__ if model is missing.
     """
 
-    def __init__(self, cache_dir: Path) -> None:
+    def __init__(self, model_name: str, cache_dir: Path) -> None:
         """Initialise FastEmbedder, raising FileNotFoundError if model absent."""
         if not cache_dir.exists():
             raise FileNotFoundError(f"Model directory not found: {cache_dir}")
         from fastembed import TextEmbedding
 
         self._model: Any = TextEmbedding(
-            model_name="BAAI/bge-small-en-v1.5",
+            model_name=model_name,
             cache_dir=str(cache_dir),
         )
 
@@ -117,8 +117,11 @@ async def configure_cache(settings: Settings) -> None:
 
 def build_embedder(settings: Settings) -> CachedEmbedder:
     """Factory: mock → MockEmbedder, onnx_local → FastEmbedder, wrapped in CachedEmbedder."""
-    if settings.embed_provider == "onnx_local":
-        inner: EmbedderBase = FastEmbedder(cache_dir=settings.embed_model_path)
+    if settings.resolved_embed_provider == "onnx_local":
+        inner: EmbedderBase = FastEmbedder(
+            model_name=settings.embed_model_name,
+            cache_dir=settings.embed_model_path,
+        )
     else:
         inner = MockEmbedder()
     return CachedEmbedder(inner, ttl_s=settings.embed_cache_ttl_s)

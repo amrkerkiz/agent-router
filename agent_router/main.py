@@ -184,6 +184,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     metrics.routing_log_queue_depth.set(0)
     metrics.feedback_queue_depth.set(0)
     settings = _resolve_settings(app)
+    if settings.resolved_embed_provider != settings.embed_provider:
+        settings = settings.model_copy(update={"embed_provider": settings.resolved_embed_provider})
     app.state.settings = settings
     await run_migrations(settings)
     await configure_cache(settings)
