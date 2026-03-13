@@ -20,10 +20,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import random
 import sys
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -285,6 +288,45 @@ def _print_report(
     print()
 
 
+def _write_json_result(
+    *,
+    workers: int,
+    total_requests: int,
+    cache_size: int,
+    single: _Result,
+    multi: _Result,
+    ratio: float,
+    passed: bool,
+) -> None:
+    results_dir = Path(__file__).parent / "results"
+    results_dir.mkdir(parents=True, exist_ok=True)
+    canonical = results_dir / "stage2_cache_isolation.json"
+    if canonical.exists():
+        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+        out_path = results_dir / f"stage2_cache_isolation_{ts}.json"
+    else:
+        out_path = canonical
+    payload = {
+        "simulation": "stage2_cache_isolation",
+        "passed": passed,
+        "timestamp": datetime.now(UTC).isoformat(),
+        "config": {
+            "workers": workers,
+            "requests": total_requests,
+            "cache_size": cache_size,
+        },
+        "metrics": {
+            "single_cache_hit_rate": round(single.hit_rate, 4),
+            "multi_cache_hit_rate": round(multi.hit_rate, 4),
+            "miss_rate_ratio": round(ratio, 4),
+        },
+    }
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+        f.write("\n")
+    print(f"  JSON result written to {out_path}")
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
@@ -343,6 +385,15 @@ def main() -> None:
         cache_size=args.cache_size,
         total_requests=args.total_requests,
         corpus_unique=corpus_unique,
+        single=single,
+        multi=multi,
+        ratio=ratio,
+        passed=passed,
+    )
+    _write_json_result(
+        workers=args.workers,
+        total_requests=args.total_requests,
+        cache_size=args.cache_size,
         single=single,
         multi=multi,
         ratio=ratio,

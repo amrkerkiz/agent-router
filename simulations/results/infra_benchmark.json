@@ -1,0 +1,49 @@
+{
+  "generated_at": "2026-03-13T23:31:47.663971+00:00",
+  "sections": {
+    "cache_isolation": {
+      "description": "Proves per-replica LRU cache isolation degrades hit rate under multi-worker deployment, motivating a shared Redis cache.",
+      "metrics": {
+        "miss_rate_ratio": 2.3106,
+        "multi_cache_hit_rate": 0.8609,
+        "single_cache_hit_rate": 0.9398
+      },
+      "passed": true,
+      "source": "stage2_cache_isolation",
+      "title": "In-Memory Cache Isolation"
+    },
+    "postgres_db": {
+      "description": "Live load test against the full docker-compose stack measuring PostgreSQL-backed routing throughput and observed bottleneck.",
+      "metrics": {
+        "bottleneck": "rate_limit",
+        "highest_healthy_rps": 0.0,
+        "route_p95_ms": 25.0
+      },
+      "source": "locust_redis_postgres",
+      "title": "PostgreSQL DB Performance"
+    },
+    "redis_caching": {
+      "description": "Live load test against the full docker-compose stack measuring Redis-backed cache hit rate and routing latency.",
+      "metrics": {
+        "highest_healthy_rps": 0.0,
+        "route_cache_hit_rate": 0.9989,
+        "route_p95_ms": 25.0
+      },
+      "source": "locust_redis_postgres",
+      "title": "Redis Cache Performance"
+    },
+    "sqlite_bottleneck": {
+      "description": "Proves SQLite WAL write throughput breaks at ~1K req/s sustained under concurrent worker load with real ONNX embedding latency.",
+      "metrics": {
+        "achieved_rps": 531.85,
+        "p50_ms": 7.029,
+        "p95_ms": 10.301,
+        "p99_ms": 16.533,
+        "peak_wal_mb": 172.061
+      },
+      "passed": false,
+      "source": "stage1_sqlite_stress",
+      "title": "SQLite Write Throughput"
+    }
+  }
+}

@@ -840,6 +840,13 @@ def _(parser: ArgumentParser) -> None:
         choices=["single", "learning", "ramp"],
         help="Stage breakdown profile used in the benchmark summary.",
     )
+    parser.add_argument(
+        "--stack",
+        type=str,
+        env_var="LOCUST_STACK",
+        default=os.getenv("LOCUST_STACK", "sqlite_mem"),
+        help="Infrastructure stack tag used to name the output summary JSON (e.g. redis_postgres).",
+    )
 
 
 @events.test_start.add_listener
@@ -863,10 +870,12 @@ def _(environment: Environment, **_kwargs: object) -> None:
     summary = _render_summary(_get_summary(environment), environment)
     print(_format_summary(summary))
     summary_json = getattr(environment.parsed_options, "summary_json", "")
-    if summary_json:
-        with open(summary_json, "w", encoding="utf-8") as handle:
-            json.dump(summary, handle, indent=2, sort_keys=True)
-            handle.write("\n")
+    if not summary_json:
+        stack = getattr(environment.parsed_options, "stack", "sqlite_mem")
+        summary_json = f"load_ramp_{stack}_summary.json"
+    with open(summary_json, "w", encoding="utf-8") as handle:
+        json.dump(summary, handle, indent=2, sort_keys=True)
+        handle.write("\n")
 
 
 class CatalogUser(HttpUser):

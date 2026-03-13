@@ -1,0 +1,15 @@
+{
+  "simulation": "stage2_cache_isolation",
+  "passed": true,
+  "timestamp": "2026-03-13T23:27:39.867055+00:00",
+  "config": {
+    "workers": 4,
+    "requests": 10000,
+    "cache_size": 512
+  },
+  "metrics": {
+    "single_cache_hit_rate": 0.9398,
+    "multi_cache_hit_rate": 0.8609,
+    "miss_rate_ratio": 2.3106
+  }
+}

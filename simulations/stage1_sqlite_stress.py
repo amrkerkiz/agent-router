@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import sys
 import time
 from datetime import UTC, datetime
@@ -314,8 +315,62 @@ async def _run(
         wal_ok=wal_ok,
         passed=passed,
     )
+    _write_json_result(
+        workers=workers,
+        total_requests=total_requests,
+        target_rps=target_rps,
+        achieved_rps=achieved_rps,
+        p50=p50,
+        p95=p95,
+        p99=p99,
+        wal_mb=wal_mb,
+        passed=passed,
+    )
 
     return passed
+
+
+def _write_json_result(
+    *,
+    workers: int,
+    total_requests: int,
+    target_rps: int,
+    achieved_rps: float,
+    p50: float,
+    p95: float,
+    p99: float,
+    wal_mb: float,
+    passed: bool,
+) -> None:
+    results_dir = Path(__file__).parent / "results"
+    results_dir.mkdir(parents=True, exist_ok=True)
+    canonical = results_dir / "stage1_sqlite_stress.json"
+    if canonical.exists():
+        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+        out_path = results_dir / f"stage1_sqlite_stress_{ts}.json"
+    else:
+        out_path = canonical
+    payload = {
+        "simulation": "stage1_sqlite_stress",
+        "passed": passed,
+        "timestamp": datetime.now(UTC).isoformat(),
+        "config": {
+            "workers": workers,
+            "requests": total_requests,
+            "target_rps": target_rps,
+        },
+        "metrics": {
+            "achieved_rps": round(achieved_rps, 2),
+            "p50_ms": round(p50, 3),
+            "p95_ms": round(p95, 3),
+            "p99_ms": round(p99, 3),
+            "peak_wal_mb": round(wal_mb, 3),
+        },
+    }
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+        f.write("\n")
+    print(f"  JSON result written to {out_path}")
 
 
 def _check(ok: bool, label: str, actual: str) -> str:
