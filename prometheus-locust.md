@@ -45,6 +45,7 @@ It includes:
 - **`RoutingUser`**: upserts a test agent, calls `POST /route`, stores returned `request_id` values, and submits `POST /feedback`
 
 The file seeds an agent so route requests have a valid catalog to work with.
+It also validates startup seeding, verifies routed responses include a `request_id` and `primary.agent_id`, and treats stale feedback (`410`) as an expected outcome instead of a load-test failure.
 
 ## [./pyproject.toml](./pyproject.toml)
 
@@ -76,7 +77,7 @@ The Compose service also now:
 
 - waits for `agent-router` to become healthy before Prometheus starts
 - retains Prometheus data for `15d`
-- binds Prometheus to `127.0.0.1:9090` so it is reachable through SSH tunneling but not exposed to the whole network by default
+- binds the app to `127.0.0.1:3721` and Prometheus to `127.0.0.1:9090` so both are reachable through SSH tunneling but not exposed to the whole network by default
 
 ## [./Makefile](./Makefile)
 
@@ -175,8 +176,9 @@ ssh -L 8089:127.0.0.1:8089 <user>@<mac-mini>
 1. Clone the repo
 2. Run `uv sync`
 3. Start `docker compose -f deploy/docker-compose.yml up -d --build`
-4. Confirm the app at `:3721` and Prometheus at `:9090`
-5. Run Locust from the repo only when you want load
+4. Confirm the app at `127.0.0.1:3721` and Prometheus at `127.0.0.1:9090`
+5. Use SSH port forwarding when connecting from another machine
+6. Run Locust from the repo only when you want load
 
 ## Notes
 

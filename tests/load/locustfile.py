@@ -16,6 +16,7 @@ ROUTE_TASKS = [
     "analyze the conversion rate drop",
 ]
 OUTCOMES = ["success", "failure", "escalated", "skipped"]
+type RouteFeedbackEntry = tuple[str, str]
 AGENT_PAYLOAD = {
     "name": "Coder",
     "description": "Writes and reviews code",
@@ -31,7 +32,7 @@ def seed_agent(user: HttpUser) -> None:
         name="/agents/{agent_id}",
         catch_response=True,
     ) as response:
-        if response.status_code in (200, 201):
+        if response.status_code == 200:
             response.success()
             return
         response.failure(f"agent seed failed: {response.status_code}")
@@ -68,7 +69,7 @@ class RoutingUser(HttpUser):
     wait_time = between(0.1, 0.4)
 
     def on_start(self) -> None:
-        self.request_ids: deque[str] = deque(maxlen=20)
+        self.request_feedback: deque[RouteFeedbackEntry] = deque(maxlen=20)
         seed_agent(self)
 
     @task(4)
@@ -80,22 +81,31 @@ class RoutingUser(HttpUser):
             catch_response=True,
         ) as response:
             if response.status_code == 200:
-                request_id = response.json().get("request_id")
-                if request_id:
-                    self.request_ids.append(request_id)
+                body = response.json()
+                request_id = body.get("request_id")
+                primary = body.get("primary") or {}
+                agent_id = primary.get("agent_id")
+                if not request_id:
+                    response.failure("200 response missing request_id")
+                    return
+                if not agent_id:
+                    response.failure("200 response missing primary.agent_id")
+                    return
+                self.request_feedback.append((request_id, agent_id))
                 response.success()
                 return
             response.failure(f"unexpected status: {response.status_code}")
 
     @task(1)
     def feedback(self) -> None:
-        if not self.request_ids:
+        if not self.request_feedback:
             return
+        request_id, agent_id = self.request_feedback.popleft()
         with self.client.post(
             "/feedback",
             json={
-                "request_id": self.request_ids.popleft(),
-                "agent_id": "coder",
+                "request_id": request_id,
+                "agent_id": agent_id,
                 "outcome": random.choice(OUTCOMES),
                 "latency_ms": 125.0,
                 "quality_score": 0.8,
@@ -103,7 +113,7 @@ class RoutingUser(HttpUser):
             name="/feedback",
             catch_response=True,
         ) as response:
-            if response.status_code == 200:
+            if response.status_code in (200, 410):
                 response.success()
                 return
             response.failure(f"unexpected status: {response.status_code}")
