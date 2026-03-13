@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import logging
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
@@ -104,7 +105,9 @@ class CachedEmbedder:
         if cached is not None:
             metrics.cache_hits_total.inc()
             return cached
+        start = perf_counter()
         vec = await self._inner.embed(text)
+        metrics.embed_latency_ms.observe((perf_counter() - start) * 1000)
         await cache.set(key, vec, expire=self._ttl_s)
         return vec
 

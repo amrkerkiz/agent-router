@@ -211,8 +211,9 @@ def create_app() -> FastAPI:
                 )
             cur = await conn.execute(
                 """INSERT OR IGNORE INTO feedback
-                   (id, request_id, agent_id, outcome, reward, latency_ms, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   (id, request_id, agent_id, outcome, reward, latency_ms,
+                    quality_score, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     str(uuid4()),
                     payload.request_id,
@@ -220,6 +221,7 @@ def create_app() -> FastAPI:
                     str(payload.outcome),
                     0.0,
                     payload.latency_ms,
+                    payload.quality_score,
                     datetime.now(UTC).isoformat(),
                 ),
             )

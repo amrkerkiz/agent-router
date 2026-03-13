@@ -80,11 +80,13 @@ async def _process_feedback_batch(
         agent_id: str = row[1]
         outcome = OutcomeEnum(row[2])
         latency_ms: float | None = row[3]
-        task: str = row[4]
-        reward = compute_reward(outcome, latency_ms, None, settings)
+        quality_score: float | None = row[4]
+        task: str = row[5]
+        reward = compute_reward(outcome, latency_ms, quality_score, settings)
         task_vec = await embedder.embed(task)
         bandit.update(agent_id, task_vec, reward)
         await bandit.persist_to_db(conn, agent_id)
+        metrics.bandit_updates_total.inc()
         processed_ids.append(feedback_id)
 
     now = datetime.now(UTC).isoformat()
@@ -119,7 +121,7 @@ async def feedback_processor_loop(
             await asyncio.sleep(settings.bandit_update_interval_s)
             async with db_factory() as conn:
                 rows = await conn.execute_fetchall(
-                    """SELECT f.id, f.agent_id, f.outcome, f.latency_ms, rl.task
+                    """SELECT f.id, f.agent_id, f.outcome, f.latency_ms, f.quality_score, rl.task
                        FROM feedback f
                        JOIN routing_log rl ON rl.request_id = f.request_id
                        WHERE f.processed_at IS NULL
