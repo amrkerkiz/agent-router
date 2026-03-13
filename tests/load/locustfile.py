@@ -6,36 +6,58 @@ from collections import deque
 from locust import HttpUser, between, task
 
 ROUTE_TASKS = [
-    "implement a new feature in Python",
-    "write unit tests for the auth module",
-    "review the checkout refactor",
-    "fix the null pointer exception in checkout",
-    "design the event-driven architecture",
-    "audit the API for vulnerabilities",
-    "set up CI for the repository",
-    "analyze the conversion rate drop",
+    "implement a new feature in Python for the billing service",
+    "write unit tests for the auth module and cover edge cases",
+    "review the checkout refactor before the release branch is cut",
+    "fix the null pointer exception in checkout under concurrent load",
+    "design the event-driven architecture for the notification platform",
+    "audit the API for vulnerabilities and auth flow regressions",
+    "set up CI for the repository and improve deployment visibility",
+    "analyze the conversion rate drop and summarize the trend",
 ]
 OUTCOMES = ["success", "failure", "escalated", "skipped"]
 type RouteFeedbackEntry = tuple[str, str]
-AGENT_PAYLOAD = {
-    "name": "Coder",
-    "description": "Writes and reviews code",
-    "tags": ["code", "review"],
-    "anchor_phrases": ["write code", "review code", "implement feature"],
+AGENT_PAYLOADS = {
+    "coder": {
+        "name": "Coder",
+        "description": "Implements product and backend changes",
+        "tags": ["code", "backend"],
+        "anchor_phrases": ["write code", "implement feature", "build api endpoint"],
+    },
+    "tester": {
+        "name": "Tester",
+        "description": "Owns automated test coverage",
+        "tags": ["test", "qa"],
+        "anchor_phrases": ["write unit tests", "add test coverage", "create regression test"],
+    },
+    "reviewer": {
+        "name": "Reviewer",
+        "description": "Reviews diffs and flags regressions",
+        "tags": ["review", "quality"],
+        "anchor_phrases": ["review pull request", "code review", "spot regression risks"],
+    },
+    "debugger": {
+        "name": "Debugger",
+        "description": "Diagnoses incidents and production bugs",
+        "tags": ["bug", "incident"],
+        "anchor_phrases": ["fix bug", "debug issue", "analyze logs"],
+    },
 }
 
 
 def seed_agent(user: HttpUser) -> None:
-    with user.client.put(
-        "/agents/coder",
-        json=AGENT_PAYLOAD,
-        name="/agents/{agent_id}",
-        catch_response=True,
-    ) as response:
-        if response.status_code == 200:
-            response.success()
+    for agent_id, payload in AGENT_PAYLOADS.items():
+        with user.client.put(
+            f"/agents/{agent_id}",
+            json=payload,
+            name="/agents/{agent_id}",
+            catch_response=True,
+        ) as response:
+            if response.status_code == 200:
+                response.success()
+                continue
+            response.failure(f"agent seed failed for {agent_id}: {response.status_code}")
             return
-        response.failure(f"agent seed failed: {response.status_code}")
 
 
 class CatalogUser(HttpUser):

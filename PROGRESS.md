@@ -1,7 +1,7 @@
 # Agent Router Progress
 
-Active Phase: P15 - Eval Harness + HTML Report
-Last Commit: feat: add Dockerfile, docker-compose, CI pipeline, and README
+Active Phase: complete
+Last Commit: feat: add eval harness and HTML presentation report
 Active Stream: shared-base
 Branch: shared-base
 
@@ -22,7 +22,7 @@ Branch: shared-base
 - [x] P12 - Learning Loop Integration Test
 - [x] P13 - Acceptance Test Suite
 - [x] P14 - Docker, CI, and README
-- [ ] P15 - Eval Harness + HTML Report
+- [x] P15 - Eval Harness + HTML Report
 
 ## Project Constants
 

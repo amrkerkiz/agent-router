@@ -29,6 +29,9 @@ dependencies = [
 pre-commit = "agent_router._cli:pre_commit"
 
 [dependency-groups]
+bench = [
+    "pytest-benchmark>=4.0",
+]
 load = [
     "locust>=2.37,<3",
 ]
@@ -61,7 +64,7 @@ python_functions = ["test_*"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-exclude = [".git", ".venv", "__pycache__", "build", "dist", "migrations"]
+exclude = [".git", ".venv", "__pycache__", "build", "dist", "eval", "migrations"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "ANN"]

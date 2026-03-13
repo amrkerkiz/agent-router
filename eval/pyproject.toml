@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-router-eval"
+version = "0.2.0"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0",
+    "scikit-learn>=1.5",
+    "rich>=13",
+]
+
+[project.optional-dependencies]
+langfuse = ["langfuse>=3"]
+
+[tool.setuptools.packages.find]
+include = ["eval*"]
+
+[tool.setuptools.package-data]
+eval = ["vendor/*.js"]

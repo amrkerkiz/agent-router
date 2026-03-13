@@ -43,7 +43,7 @@ from agent_router.schemas import (
 from agent_router.semantic import SemanticScorer
 
 _RECENT_ROUTE_LIMIT = 2048
-_ROUTING_LOG_ACK_TIMEOUT_S = 0.02
+_ROUTING_LOG_ACK_TIMEOUT_S = 0.1
 _logger = logging.getLogger(__name__)
 
 

@@ -1,4 +1,4 @@
-.PHONY: test lint typecheck docker-build download-model load-test load-test-ui monitoring-up
+.PHONY: test lint typecheck docker-build download-model bench load-test load-test-ui monitoring-up
 
 test:
 	uv run pytest tests/ -v --timeout=60
@@ -8,6 +8,9 @@ lint:
 
 typecheck:
 	uv run mypy agent_router/ --strict
+
+bench:
+	uv run --group bench pytest tests/bench/ -v --benchmark-autosave
 
 docker-build:
 	docker build -f deploy/Dockerfile -t agent-router:local .
@@ -23,8 +26,8 @@ monitoring-up:
 
 load-test:
 	uv run --group load locust -f tests/load/locustfile.py \
-		--headless -u 50 -r 5 -t 60s \
-		--html=load_report.html --host=http://localhost:3721
+		--html=load_report.html --host=http://localhost:3721 \
+		--headless -u 100 -r 10 -t 60s
 
 load-test-ui:
 	uv run --group load locust -f tests/load/locustfile.py --host=http://localhost:3721
