@@ -1,0 +1,94 @@
+from collections.abc import AsyncGenerator
+from pathlib import Path
+
+import pytest
+from asgi_lifespan import LifespanManager
+from httpx import ASGITransport, AsyncClient
+
+from agent_router.config import Settings, get_settings
+from agent_router.main import app
+
+
+@pytest.fixture
+async def client(tmp_db_path: Path) -> AsyncGenerator[AsyncClient, None]:
+    settings = Settings(embed_provider="mock", db_path=tmp_db_path)
+    app.dependency_overrides[get_settings] = lambda: settings
+    try:
+        async with (
+            LifespanManager(app),
+            AsyncClient(
+                transport=ASGITransport(app=app),
+                base_url="http://test",
+            ) as async_client,
+        ):
+            yield async_client
+    finally:
+        app.dependency_overrides.clear()
+
+
+async def test_given_server_running_when_health_called_then_200(
+    client: AsyncClient,
+) -> None:
+    response = await client.get("/healthz")
+    assert response.status_code == 200
+    assert response.json()["status"] == "alive"
+
+
+async def test_given_server_running_when_ready_called_then_responds(
+    client: AsyncClient,
+) -> None:
+    response = await client.get("/readyz")
+    assert response.status_code in (200, 503)
+    assert "status" in response.json()
+
+
+async def test_given_valid_body_when_post_route_called_then_not_422(
+    client: AsyncClient,
+) -> None:
+    response = await client.post("/route", json={"task": "write a function"})
+    assert response.status_code in (200, 501)
+
+
+async def test_given_missing_task_when_post_route_called_then_422(
+    client: AsyncClient,
+) -> None:
+    response = await client.post("/route", json={})
+    assert response.status_code == 422
+
+
+async def test_given_task_over_limit_when_post_route_called_then_422(
+    client: AsyncClient,
+) -> None:
+    response = await client.post("/route", json={"task": "x" * 8193})
+    assert response.status_code == 422
+
+
+async def test_given_server_running_when_metrics_called_then_prometheus_text(
+    client: AsyncClient,
+) -> None:
+    response = await client.get("/metrics")
+    assert response.status_code == 200
+    assert b"agent_router_requests_total" in response.content
+
+
+async def test_given_request_when_response_received_then_request_id_header_present(
+    client: AsyncClient,
+) -> None:
+    response = await client.get("/healthz")
+    assert "x-request-id" in response.headers
+
+
+async def test_given_get_agents_when_called_then_returns_list(
+    client: AsyncClient,
+) -> None:
+    response = await client.get("/agents")
+    assert response.status_code == 200
+    assert isinstance(response.json(), list)
+
+
+async def test_given_get_rules_when_called_then_returns_list(
+    client: AsyncClient,
+) -> None:
+    response = await client.get("/agents/rules")
+    assert response.status_code == 200
+    assert isinstance(response.json(), list)

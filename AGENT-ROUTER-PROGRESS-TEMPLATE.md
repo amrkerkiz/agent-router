@@ -29,7 +29,7 @@ Branch: _fill in current branch name_
 | Key | Value |
 | --- | --- |
 | Local/default port (`Settings.port`) | 3721 |
-| Deployment/WCNP port | 8080 |
+| Container/deployment port | 8080 |
 | Default embed provider (`Settings`) | mock |
 | Deployment embed provider | onnx_local |
 | Default DB path (`Settings.db_path`) | `./data/agent-router.db` |

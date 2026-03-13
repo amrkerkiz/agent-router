@@ -73,10 +73,8 @@ langfuse = ["langfuse>=3"]
 requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
-# Walmart internal PyPI mirror - required on Walmart's network.
-[tool.uv]
-index-url = "https://pypi.ci.artifacts.walmart.com/artifactory/api/pypi/external-pypi/simple"
-allow-insecure-host = ["pypi.ci.artifacts.walmart.com"]
+# No custom package index is required. Configure mirror or proxy overrides
+# only if your environment needs them.
 ```
 
 > **Note:** No `fastembed`, `fastapi`, `sqlalchemy`, or `aiosqlite`. If any appear, the harness is broken.
@@ -268,7 +266,7 @@ Generate a single self-contained HTML file with:
 All charts: `<canvas>` elements + a bundled Chart.js payload embedded inline in the generated HTML (no CDN or external network dependency). Wrap each canvas in a fixed-height `div` (e.g. `style="height: 320px"`) – Chart.js ignores `height` attribute when `responsive: true`.
 The HTML must be entirely self-contained (no external CSS/JS files).
 Practical approach: vendor a pinned `chart.min.js` into the eval package (for example Chart.js 4.4.x from the official distribution), or copy that exact source into a Python string constant, and inline the pinned payload into the generated HTML.
-Walmart brand colours: primary `#005321`, accent `#ffc220`, error `#ea1100`, success `#2a8703`.
+Use a neutral accessible palette, for example: primary `#1f4b99`, accent `#f59e0b`, error `#dc2626`, success `#16a34a`.
 
 ### `eval/run_eval.py`
 ```python

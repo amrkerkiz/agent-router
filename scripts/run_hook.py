@@ -6,7 +6,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parent.parent
 SKIP_DIRS = {
     ".git",
@@ -22,9 +21,7 @@ SKIP_DIRS = {
 
 def iter_python_files() -> list[Path]:
     return [
-        path
-        for path in ROOT.rglob("*.py")
-        if not any(part in SKIP_DIRS for part in path.parts)
+        path for path in ROOT.rglob("*.py") if not any(part in SKIP_DIRS for part in path.parts)
     ]
 
 
