@@ -180,3 +180,49 @@ async def test_given_bandit_state_persisted_when_reloaded_then_learning_preserve
     assert abs(score_before - score_after) < 0.15, (
         f"Scores diverged after restart: before={score_before:.3f} after={score_after:.3f}"
     )
+
+
+async def test_given_higher_quality_feedback_when_processed_then_agent_score_improves_more(
+    tmp_db_path: Path,
+) -> None:
+    s = Settings(
+        embed_provider="mock",
+        db_path=tmp_db_path,
+        bandit_update_interval_s=0.05,
+        bandit_update_batch_size=100,
+        route_cache_ttl_s=0,
+    )
+    app.dependency_overrides[get_settings] = lambda: s
+    try:
+        async with (
+            LifespanManager(app),
+            AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c,
+        ):
+            for agent_id in ["quality-high", "quality-low"]:
+                await c.put(
+                    f"/agents/{agent_id}",
+                    json={
+                        "name": agent_id,
+                        "description": agent_id,
+                        "tags": [],
+                        "anchor_phrases": ["quality test task"],
+                    },
+                )
+            for agent_id, quality_score in [("quality-high", 1.0), ("quality-low", 0.0)]:
+                route_r = await c.post("/route", json={"task": "quality test task"})
+                await c.post(
+                    "/feedback",
+                    json={
+                        "request_id": route_r.json()["request_id"],
+                        "agent_id": agent_id,
+                        "outcome": "success",
+                        "quality_score": quality_score,
+                    },
+                )
+            await asyncio.sleep(0.3)
+            result = await c.post("/route", json={"task": "quality test task"})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert result.status_code == 200
+    assert result.json()["primary"]["agent_id"] == "quality-high"

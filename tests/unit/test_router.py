@@ -1,5 +1,6 @@
 """Tests for the full /route pipeline."""
 
+import asyncio
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
@@ -96,6 +97,55 @@ async def test_given_exclusive_rule_when_routed_then_strategy_is_rule_exclusive(
     body = r.json()
     assert body["routing_strategy"] == "rule_exclusive"
     assert body["primary"]["agent_id"] == "coder"
+
+
+async def test_given_prepend_rule_when_routed_then_matching_agent_moves_to_front(
+    routed_client: AsyncClient,
+) -> None:
+    await routed_client.put(
+        "/agents/rules",
+        json={
+            "rule_type": "keyword_match",
+            "effect": "prepend",
+            "agent_id": "reviewer",
+            "pattern": "incident",
+            "priority": 1,
+        },
+    )
+    r = await routed_client.post("/route", json={"task": "incident triage for auth service"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["routing_strategy"] == "rule_prepend"
+    assert body["primary"]["agent_id"] == "reviewer"
+
+
+async def test_given_route_logged_when_persisted_then_alternatives_are_written(
+    routed_client: AsyncClient,
+    tmp_db_path: Path,
+) -> None:
+    r = await routed_client.post("/route", json={"task": "write unit tests for auth"})
+    request_id = r.json()["request_id"]
+    routing_log_id: str | None = None
+    for _ in range(20):
+        async with (
+            aiosqlite.connect(tmp_db_path) as conn,
+            conn.execute("SELECT id FROM routing_log WHERE request_id = ?", (request_id,)) as cur,
+        ):
+            row = await cur.fetchone()
+            if row is not None:
+                routing_log_id = row[0]
+                break
+        await asyncio.sleep(0.05)
+    assert routing_log_id is not None
+    async with (
+        aiosqlite.connect(tmp_db_path) as conn,
+        conn.execute(
+            "SELECT COUNT(*) FROM routing_log_alternatives WHERE routing_log_id = ?",
+            (routing_log_id,),
+        ) as cur,
+    ):
+        row = await cur.fetchone()
+        assert row is not None and row[0] >= 1
 
 
 async def test_given_task_over_limit_when_routed_then_422(

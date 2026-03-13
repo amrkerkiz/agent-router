@@ -134,3 +134,7 @@ class LinUCBBandit:
             A = np.frombuffer(a_bytes, dtype=np.float64).reshape(rows_n, cols_n).copy()
             b = np.frombuffer(b_bytes, dtype=np.float64).copy()
             self._state[agent_id] = (A, b)
+
+    def delete_agent(self, agent_id: str) -> None:
+        """Drop all in-memory state for an agent."""
+        self._state.pop(agent_id, None)

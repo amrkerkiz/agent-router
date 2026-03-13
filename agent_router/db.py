@@ -15,6 +15,8 @@ from alembic.config import Config
 async def init_db(conn: aiosqlite.Connection) -> None:
     """Enable WAL mode and foreign keys for a SQLite connection."""
     await conn.execute("PRAGMA journal_mode=WAL")
+    await conn.execute("PRAGMA synchronous=NORMAL")
+    await conn.execute("PRAGMA busy_timeout=5000")
     await conn.execute("PRAGMA foreign_keys=ON")
     await conn.commit()
 

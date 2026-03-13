@@ -65,6 +65,22 @@ async def test_given_agent_upserted_twice_when_get_agents_called_then_one_record
     assert count == 1
 
 
+async def test_given_agent_deleted_when_get_agent_called_then_404(
+    test_client: AsyncClient,
+) -> None:
+    agent = {
+        "name": "temp",
+        "description": "temporary agent",
+        "tags": [],
+        "anchor_phrases": ["temporary task"],
+    }
+    await test_client.put("/agents/temp", json=agent)
+    deleted = await test_client.delete("/agents/temp")
+    assert deleted.status_code == 200
+    r = await test_client.get("/agents/temp")
+    assert r.status_code == 404
+
+
 async def test_given_rules_when_put_and_get_then_rules_persisted(
     test_client: AsyncClient,
 ) -> None:
