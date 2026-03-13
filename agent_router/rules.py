@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
+
+import aiosqlite
 
 from agent_router.schemas import RouteContext, RuleEffect, RuleType
 
@@ -70,3 +73,37 @@ class RuleEngine:
     def from_db(cls) -> RuleEngine:
         """Stub: returns an empty engine. Wired to DB in P07."""
         return cls([])
+
+    @classmethod
+    async def load_from_db(cls, conn: aiosqlite.Connection) -> RuleEngine:
+        """Load all rules from the rule_set table and return a RuleEngine."""
+        rows = await conn.execute_fetchall(
+            "SELECT id, rule_type, effect, agent_ids, pattern, priority FROM rule_set"
+        )
+        rules: list[Rule] = []
+        for row in rows:
+            rule_id: str = row[0]
+            rule_type = RuleType(row[1])
+            effect = RuleEffect(row[2])
+            agent_ids: list[str] = json.loads(row[3])
+            pattern: str | None = row[4] if row[4] else None
+            priority: int = int(row[5])
+            compiled: re.Pattern[str] | None = None
+            if rule_type == RuleType.regex_match and pattern:
+                try:
+                    compiled = re.compile(pattern, re.IGNORECASE)
+                except re.error:
+                    continue
+            for agent_id in agent_ids:
+                rules.append(
+                    Rule(
+                        id=rule_id,
+                        rule_type=rule_type,
+                        effect=effect,
+                        agent_id=agent_id,
+                        priority=priority,
+                        pattern=pattern,
+                        compiled=compiled,
+                    )
+                )
+        return cls(rules)

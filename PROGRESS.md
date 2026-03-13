@@ -1,7 +1,7 @@
 # Agent Router Progress
 
-Active Phase: P09 - Route Pipeline
-Last Commit: feat: add LinUCB bandit with JL projection, NaN guard, and SQLite persistence
+Active Phase: P10 - Feedback Processing
+Last Commit: feat: add Score Combiner and wire full /route endpoint
 Active Stream: shared-base
 Branch: shared-base
 
@@ -16,7 +16,7 @@ Branch: shared-base
 - [x] P06 - Semantic Scorer
 - [x] P07 - Agent + Rule CRUD
 - [x] P08 - LinUCB Bandit
-- [ ] P09 - Route Pipeline
+- [x] P09 - Route Pipeline
 - [ ] P10 - Feedback Processing
 - [ ] P11 - Hardening
 - [ ] P12 - Learning Loop Integration Test

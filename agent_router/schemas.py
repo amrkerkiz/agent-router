@@ -58,6 +58,7 @@ class RouteOptions(BaseModel):
     """Options that tune route selection behavior."""
 
     top_k: int = Field(default=3, ge=1, le=10)
+    dry_run: bool = False
 
 
 class RouteRequest(BaseModel):
@@ -104,6 +105,16 @@ class FeedbackRequest(BaseModel):
     outcome: OutcomeEnum
     latency_ms: float | None = None
     quality_score: float | None = None
+
+
+class RouteResponse(BaseModel):
+    """Response model for the /route endpoint."""
+
+    request_id: str
+    routing_strategy: str
+    cache_hit: bool = False
+    primary: AgentRecommendation
+    alternatives: list[AgentRecommendation] = Field(default_factory=list)
 
 
 class AgentUpsert(BaseModel):

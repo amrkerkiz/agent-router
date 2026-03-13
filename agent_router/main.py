@@ -17,14 +17,17 @@ from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from agent_router import metrics
+from agent_router.bandit import LinUCBBandit
 from agent_router.config import Settings, get_settings
 from agent_router.db import get_db_conn, run_migrations
 from agent_router.embed import build_embedder
+from agent_router.router import RoutingEngine
 from agent_router.schemas import (
     AgentUpsert,
     FeedbackAck,
     FeedbackRequest,
     RouteRequest,
+    RouteResponse,
     RuleType,
     RuleUpsert,
 )
@@ -51,11 +54,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await run_migrations(settings.db_path)
     embedder = build_embedder(settings)
     scorer = SemanticScorer(embedder)
+    bandit = LinUCBBandit(
+        alpha=settings.bandit_alpha,
+        projection_dim=settings.bandit_projection_dim,
+    )
     async with get_db_conn(settings.db_path) as conn:
         rows = await conn.execute_fetchall("SELECT id, anchor_phrases FROM agents")
         agents_data = [{"agent_id": row[0], "anchors": json.loads(row[1])} for row in rows]
+        await bandit.load_from_db(conn)
     await scorer.load_anchors(agents_data)
     app.state.scorer = scorer
+    app.state.bandit = bandit
+    app.state.routing_engine = RoutingEngine(embedder, scorer, bandit, settings)
     app.state.ready = True
     yield
     app.state.ready = False
@@ -114,13 +124,13 @@ def create_app() -> FastAPI:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    @app.post("/route")
-    async def route_task(_: RouteRequest) -> Response:
-        """Accept route requests until the routing pipeline is implemented."""
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="Route pipeline not implemented yet.",
-        )
+    @app.post("/route", response_model=RouteResponse)
+    async def route_task(payload: RouteRequest, request: Request) -> RouteResponse:
+        """Route a task to the best-matching agent."""
+        settings: Settings = request.app.state.settings
+        engine: RoutingEngine = request.app.state.routing_engine
+        async with get_db_conn(settings.db_path) as conn:
+            return await engine.route(payload, conn)
 
     @app.post("/feedback", response_model=FeedbackAck)
     async def submit_feedback(payload: FeedbackRequest) -> FeedbackAck:
