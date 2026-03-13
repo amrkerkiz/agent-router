@@ -2,9 +2,10 @@
 
 import asyncio
 import json
+import logging
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from time import perf_counter
 from typing import Any, cast
@@ -23,7 +24,13 @@ from agent_router.config import Settings, get_settings
 from agent_router.db import get_db_conn, run_migrations
 from agent_router.embed import build_embedder
 from agent_router.feedback import feedback_processor_loop
-from agent_router.router import RoutingEngine
+from agent_router.router import (
+    RouteLogEntry,
+    RoutingEngine,
+    build_route_log_entry,
+    persist_routing_log,
+)
+from agent_router.rules import RuleEngine
 from agent_router.schemas import (
     AgentUpsert,
     FeedbackAck,
@@ -35,6 +42,10 @@ from agent_router.schemas import (
 )
 from agent_router.semantic import SemanticScorer
 
+_RECENT_ROUTE_LIMIT = 2048
+_ROUTING_LOG_ACK_TIMEOUT_S = 0.02
+_logger = logging.getLogger(__name__)
+
 
 def _resolve_settings(app: FastAPI) -> Settings:
     """Resolve settings, honoring FastAPI dependency overrides."""
@@ -45,12 +56,86 @@ def _resolve_settings(app: FastAPI) -> Settings:
     return provider()
 
 
+def _remember_recent_route(app: FastAPI, entry: RouteLogEntry) -> None:
+    """Keep a bounded in-memory index of recent routing decisions."""
+    recent_routes: dict[str, RouteLogEntry] = app.state.recent_routes
+    recent_routes[entry.request_id] = entry
+    while len(recent_routes) > _RECENT_ROUTE_LIMIT:
+        oldest_request_id = next(iter(recent_routes))
+        recent_routes.pop(oldest_request_id, None)
+
+
+def _resolve_log_batch(
+    first_item: tuple[RouteLogEntry, asyncio.Future[None] | None],
+    queue: asyncio.Queue[tuple[RouteLogEntry, asyncio.Future[None] | None]],
+    limit: int = 100,
+) -> list[tuple[RouteLogEntry, asyncio.Future[None] | None]]:
+    """Drain up to *limit* queued routing logs into a batch."""
+    batch = [first_item]
+    while len(batch) < limit:
+        try:
+            batch.append(queue.get_nowait())
+        except asyncio.QueueEmpty:
+            break
+    return batch
+
+
+async def _persist_log_batch(
+    app: FastAPI, batch: list[tuple[RouteLogEntry, asyncio.Future[None] | None]]
+) -> None:
+    """Persist one batch of routing logs in a single transaction."""
+    settings: Settings = app.state.settings
+    async with get_db_conn(settings.db_path) as conn:
+        for entry, _ack in batch:
+            await persist_routing_log(conn, entry)
+        await conn.commit()
+
+
+def _resolve_log_batch_success(
+    batch: list[tuple[RouteLogEntry, asyncio.Future[None] | None]],
+) -> None:
+    """Resolve success acknowledgements for a flushed batch."""
+    for _entry, ack in batch:
+        if ack is not None and not ack.done():
+            ack.set_result(None)
+
+
+def _resolve_log_batch_failure(
+    batch: list[tuple[RouteLogEntry, asyncio.Future[None] | None]],
+) -> None:
+    """Resolve failure acknowledgements for a failed batch."""
+    for _entry, ack in batch:
+        if ack is not None and not ack.done():
+            ack.set_exception(RuntimeError("routing log persistence failed"))
+
+
+async def _routing_log_writer_loop(app: FastAPI) -> None:
+    """Persist queued routing logs without blocking the request path."""
+    queue: asyncio.Queue[tuple[RouteLogEntry, asyncio.Future[None] | None]] = (
+        app.state.routing_log_queue
+    )
+    while True:
+        item = await queue.get()
+        batch = _resolve_log_batch(item, queue)
+        try:
+            await _persist_log_batch(app, batch)
+            _resolve_log_batch_success(batch)
+        except Exception:
+            _logger.exception("Failed to persist routing log batch")
+            _resolve_log_batch_failure(batch)
+        finally:
+            for _item in batch:
+                queue.task_done()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Manage startup and shutdown state for the FastAPI app."""
     app.state.ready = False
     app.state.shutting_down = False
     app.state.inflight_requests = 0
+    app.state.recent_routes = {}
+    app.state.routing_log_queue = asyncio.Queue()
     settings = _resolve_settings(app)
     app.state.settings = settings
     await run_migrations(settings.db_path)
@@ -63,12 +148,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     async with get_db_conn(settings.db_path) as conn:
         rows = await conn.execute_fetchall("SELECT id, anchor_phrases FROM agents")
         agents_data = [{"agent_id": row[0], "anchors": json.loads(row[1])} for row in rows]
+        agent_rows = await conn.execute_fetchall("SELECT id, name FROM agents")
+        rule_engine = await RuleEngine.load_from_db(conn)
         await bandit.load_from_db(conn)
     await scorer.load_anchors(agents_data)
     app.state.scorer = scorer
     app.state.bandit = bandit
     app.state.embedder = embedder
     app.state.routing_engine = RoutingEngine(embedder, scorer, bandit, settings)
+    app.state.routing_engine.replace_agents({row[0]: row[1] for row in agent_rows})
+    app.state.routing_engine.replace_rule_engine(rule_engine)
     app.state.ready = True
     loop_task = asyncio.create_task(
         feedback_processor_loop(
@@ -78,10 +167,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             settings=settings,
         )
     )
+    app.state.feedback_loop_task = loop_task
+    routing_log_task = asyncio.create_task(_routing_log_writer_loop(app))
+    app.state.routing_log_task = routing_log_task
     try:
         yield
     finally:
+        await app.state.routing_log_queue.join()
         loop_task.cancel()
+        routing_log_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await loop_task
+        with suppress(asyncio.CancelledError):
+            await routing_log_task
         app.state.ready = False
 
 
@@ -174,17 +272,36 @@ def create_app() -> FastAPI:
         """Route a task to the best-matching agent."""
         settings: Settings = request.app.state.settings
         engine: RoutingEngine = request.app.state.routing_engine
+        start = perf_counter()
         try:
-            async with get_db_conn(settings.db_path) as conn:
-                return await asyncio.wait_for(
-                    engine.route(payload, conn),
-                    timeout=settings.request_timeout_secs,
-                )
+            response = await asyncio.wait_for(
+                engine.route(payload),
+                timeout=settings.request_timeout_secs,
+            )
         except TimeoutError as exc:
             raise HTTPException(
                 status_code=status.HTTP_504_GATEWAY_TIMEOUT,
                 detail="Routing timed out.",
             ) from exc
+        if payload.options is None or not payload.options.dry_run:
+            created_at = datetime.now(UTC).isoformat()
+            latency_ms = (perf_counter() - start) * 1000
+            entry = build_route_log_entry(
+                payload,
+                response,
+                latency_ms=latency_ms,
+                created_at=created_at,
+            )
+            _remember_recent_route(request.app, entry)
+            ack: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+            request.app.state.routing_log_queue.put_nowait((entry, ack))
+            with suppress(TimeoutError, RuntimeError):
+                await asyncio.wait_for(ack, timeout=_ROUTING_LOG_ACK_TIMEOUT_S)
+            metrics.routings_total.labels(
+                strategy=response.routing_strategy,
+                agent_id=response.primary.agent_id,
+            ).inc()
+        return response
 
     @app.post("/feedback", response_model=FeedbackAck)
     async def submit_feedback(payload: FeedbackRequest, request: Request) -> FeedbackAck:
@@ -196,12 +313,16 @@ def create_app() -> FastAPI:
                 (payload.request_id,),
             )
             log_list = list(log_rows)
-            if not log_list:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"No routing log found for request_id {payload.request_id!r}.",
-                )
-            created_at_str: str = log_list[0][0]
+            if log_list:
+                created_at_str: str = log_list[0][0]
+            else:
+                recent_entry = request.app.state.recent_routes.get(payload.request_id)
+                if recent_entry is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"No routing log found for request_id {payload.request_id!r}.",
+                    )
+                created_at_str = recent_entry.created_at
             created_at = datetime.fromisoformat(created_at_str)
             age_secs = (datetime.now(UTC) - created_at).total_seconds()
             if age_secs > settings.feedback_staleness_secs:
@@ -211,8 +332,9 @@ def create_app() -> FastAPI:
                 )
             cur = await conn.execute(
                 """INSERT OR IGNORE INTO feedback
-                   (id, request_id, agent_id, outcome, reward, latency_ms, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   (id, request_id, agent_id, outcome, reward, latency_ms,
+                    quality_score, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     str(uuid4()),
                     payload.request_id,
@@ -220,11 +342,19 @@ def create_app() -> FastAPI:
                     str(payload.outcome),
                     0.0,
                     payload.latency_ms,
+                    payload.quality_score,
                     datetime.now(UTC).isoformat(),
                 ),
             )
             queued = cur.rowcount > 0
             await conn.commit()
+            pending_rows = list(
+                await conn.execute_fetchall(
+                    "SELECT COUNT(*) FROM feedback WHERE processed_at IS NULL"
+                )
+            )
+            if pending_rows:
+                metrics.feedback_queue_depth.set(float(pending_rows[0][0]))
         return FeedbackAck(
             accepted=True,
             queued_for_processing=queued,
@@ -305,6 +435,8 @@ def create_app() -> FastAPI:
                 ),
             )
             await conn.commit()
+        engine: RoutingEngine = request.app.state.routing_engine
+        engine.replace_rule_engine(await _load_rule_engine(settings))
         return {"id": rule_id}
 
     @app.get("/agents/{agent_id}")
@@ -353,6 +485,8 @@ def create_app() -> FastAPI:
                 ),
             )
             await conn.commit()
+        engine: RoutingEngine = request.app.state.routing_engine
+        engine.upsert_agent(agent_id, payload.name)
         scorer: SemanticScorer = request.app.state.scorer
         asyncio.create_task(
             scorer.update_agent({"agent_id": agent_id, "anchors": payload.anchor_phrases})
@@ -360,8 +494,24 @@ def create_app() -> FastAPI:
         return {"agent_id": agent_id}
 
     @app.delete("/agents/{agent_id}")
-    async def delete_agent(agent_id: str) -> dict[str, str]:
-        """Delete an agent placeholder response."""
+    async def delete_agent(agent_id: str, request: Request) -> dict[str, str]:
+        """Delete an agent and remove its in-memory routing state."""
+        settings: Settings = request.app.state.settings
+        async with get_db_conn(settings.db_path) as conn:
+            await conn.execute("DELETE FROM agents WHERE id = ?", (agent_id,))
+            await conn.execute("DELETE FROM bandit_state WHERE agent_id = ?", (agent_id,))
+            await conn.execute(
+                "DELETE FROM rule_set WHERE agent_ids = ?",
+                (json.dumps([agent_id]),),
+            )
+            await conn.commit()
+        engine: RoutingEngine = request.app.state.routing_engine
+        engine.delete_agent(agent_id)
+        engine.replace_rule_engine(await _load_rule_engine(settings))
+        scorer: SemanticScorer = request.app.state.scorer
+        scorer.remove_agent(agent_id)
+        bandit: LinUCBBandit = request.app.state.bandit
+        bandit.delete_agent(agent_id)
         return {"deleted_agent_id": agent_id}
 
     @app.get("/metrics")
@@ -371,6 +521,12 @@ def create_app() -> FastAPI:
         return Response(content=payload, media_type=CONTENT_TYPE_LATEST)
 
     return app
+
+
+async def _load_rule_engine(settings: Settings) -> RuleEngine:
+    """Load a fresh rule engine from the database."""
+    async with get_db_conn(settings.db_path) as conn:
+        return await RuleEngine.load_from_db(conn)
 
 
 app = create_app()

@@ -65,3 +65,7 @@ class SemanticScorer:
     async def update_agent(self, agent: dict[str, Any]) -> None:
         """Re-embed anchors for a single agent."""
         await self.load_anchors([agent])
+
+    def remove_agent(self, agent_id: str) -> None:
+        """Remove cached anchor embeddings for an agent."""
+        self._anchor_matrix.pop(agent_id, None)
