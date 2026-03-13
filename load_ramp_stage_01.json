@@ -1,0 +1,115 @@
+{
+  "benchmark_mode": "throughput",
+  "duration_s": 11.578,
+  "families": {
+    "backend": {
+      "dominant_agent_id": "frontend-specialist",
+      "expected_agent_id": "backend-specialist",
+      "expected_agent_win_rate": 0.42857142857142855,
+      "primary_distribution": {
+        "backend-specialist": 18,
+        "frontend-specialist": 24
+      },
+      "routes": 42
+    },
+    "frontend": {
+      "dominant_agent_id": "backend-specialist",
+      "expected_agent_id": "frontend-specialist",
+      "expected_agent_win_rate": 0.10714285714285714,
+      "primary_distribution": {
+        "backend-specialist": 14,
+        "frontend-specialist": 3,
+        "ops-specialist": 11
+      },
+      "routes": 28
+    },
+    "ops": {
+      "dominant_agent_id": "frontend-specialist",
+      "expected_agent_id": "ops-specialist",
+      "expected_agent_win_rate": 0.03571428571428571,
+      "primary_distribution": {
+        "backend-specialist": 12,
+        "frontend-specialist": 15,
+        "ops-specialist": 1
+      },
+      "routes": 28
+    }
+  },
+  "feedback_failures": 0,
+  "feedback_successes": 13,
+  "host": "http://localhost:3721",
+  "report_change_note": "windows make ramp verification",
+  "report_label": "ramp-10u_10s",
+  "route_failures": 0,
+  "route_successes": 98,
+  "runtime_phase": "mock",
+  "stage_profile": "single",
+  "stages": [
+    {
+      "bottleneck": "unknown",
+      "changes": "windows make ramp verification",
+      "duration_s": 10.0,
+      "end_s": 10.0,
+      "families": {
+        "backend": {
+          "dominant_agent_id": "frontend-specialist",
+          "expected_agent_id": "backend-specialist",
+          "expected_agent_win_rate": 0.42857142857142855,
+          "primary_distribution": {
+            "backend-specialist": 18,
+            "frontend-specialist": 24
+          },
+          "routes": 42
+        },
+        "frontend": {
+          "dominant_agent_id": "backend-specialist",
+          "expected_agent_id": "frontend-specialist",
+          "expected_agent_win_rate": 0.10714285714285714,
+          "primary_distribution": {
+            "backend-specialist": 14,
+            "frontend-specialist": 3,
+            "ops-specialist": 11
+          },
+          "routes": 28
+        },
+        "ops": {
+          "dominant_agent_id": "frontend-specialist",
+          "expected_agent_id": "ops-specialist",
+          "expected_agent_win_rate": 0.03571428571428571,
+          "primary_distribution": {
+            "backend-specialist": 12,
+            "frontend-specialist": 15,
+            "ops-specialist": 1
+          },
+          "routes": 28
+        }
+      },
+      "load_model": {
+        "benchmark_mode": "throughput",
+        "duration_s": 10.0,
+        "max_inflight_requests": 0.0,
+        "observed_rps": 0.3,
+        "route_requests": 0.0,
+        "runtime_phase": "mock",
+        "spawn_rate": 5.0,
+        "target_users": 30
+      },
+      "measured": {
+        "achieved_rps": 0.3,
+        "bandit_updates_per_second": 0.0,
+        "http_p95_ms": 1.0,
+        "max_feedback_queue_depth": 0.0,
+        "max_inflight_requests": 0.0,
+        "max_routing_log_queue_depth": 0.0,
+        "rate_limited_requests": 0.0,
+        "request_error_rate": 0.0,
+        "route_cache_hit_rate": 0.0,
+        "route_decisions_per_second": 0.0,
+        "route_p95_ms": null
+      },
+      "new_measured_limits": "single_stage stayed healthy at 0.30 RPS with bounded backlog.",
+      "stage": "single_stage",
+      "start_s": 0.0
+    }
+  ]
+}
