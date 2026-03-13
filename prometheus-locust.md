@@ -1,187 +1,228 @@
-# Prometheus and Locust Setup
+# Prometheus and Locust Load-Test Runbook
 
-This repository now includes the files needed to run **Prometheus scraping** and **Locust load testing** against the Agent Router service on a Mac mini.
+This repository now includes a benchmark-oriented Locust harness for measuring both throughput and online bandit learning.
 
-## What changed
+The harness is designed to answer three questions:
 
-### Added files
+- Is the bandit learning the intended agent preference under repeated feedback?
+- What sustained RPS can the service hold before latency, errors, or backlog become unhealthy?
+- How much of the limit appears to come from SQLite WAL write pressure versus embedding cost?
 
-- [./deploy/prometheus.yml](./deploy/prometheus.yml)
-- [./tests/load/locustfile.py](./tests/load/locustfile.py)
+## What the Locust harness does
 
-### Updated files
+The workload in [tests/load/locustfile.py](./tests/load/locustfile.py) now:
 
-- [./deploy/docker-compose.yml](./deploy/docker-compose.yml)
-- [./pyproject.toml](./pyproject.toml)
-- [./Makefile](./Makefile)
+- seeds three competing agents with overlapping anchor phrases
+- generates repeated task families for `backend`, `frontend`, and `ops`
+- routes requests through `POST /route`
+- submits deterministic feedback through `POST /feedback`
+- treats the routed agent as correct or incorrect based on the task family, so the bandit gets a stable learning signal
+- scrapes `GET /metrics` during the run and captures key Prometheus counters
+- prints a benchmark summary at the end of the run
+- can optionally write a JSON summary file for later comparison
 
-## Why these changes were needed
+The same harness works against SQLite today and can be pointed at a future Postgres-backed deployment without changing the workload.
 
-- **Prometheus config** was missing, so there was no repo-managed scrape definition.
-- **Locust test file** was missing, so there was no repo-managed load test entrypoint.
-- **Dependency wiring** for Locust was missing from [./pyproject.toml](./pyproject.toml).
-- **Compose** only started the app and did not include Prometheus.
-- **Make targets** did not include shortcuts for Prometheus or Locust.
+## Benchmark modes
 
-## Files in detail
+Use `--benchmark-mode` or `LOCUST_BENCHMARK_MODE`:
 
-## [./deploy/prometheus.yml](./deploy/prometheus.yml)
+- `learning`: high feedback rate so the bandit can converge quickly
+- `throughput`: lower feedback rate so route throughput dominates more of the test
 
-This is the Prometheus scrape configuration used by Docker Compose.
+Use `--runtime-phase` or `LOCUST_RUNTIME_PHASE` only as run metadata:
 
-- **Job name**: `agent-router`
-- **Metrics path**: `/metrics`
-- **Scrape target**: `agent-router:3721`
+- `mock`: use when the app is started with `EMBED_PROVIDER=mock`
+- `onnx_local`: use when the app is started with `EMBED_PROVIDER=onnx_local`
 
-That target is correct when Prometheus runs in the same Compose network as the app.
+## Useful Locust options
 
-## [./tests/load/locustfile.py](./tests/load/locustfile.py)
+The Locust file adds these options:
 
-This Locust file is designed for the current API behavior.
+- `--benchmark-mode=learning|throughput`
+- `--runtime-phase=mock|onnx_local`
+- `--task-family-weights=backend:4,frontend:3,ops:3`
+- `--preference-threshold=0.8`
+- `--preference-window=20`
+- `--metrics-poll-interval=5`
+- `--summary-json=load_summary.json`
 
-It includes:
+## Metrics captured
 
-- **`CatalogUser`**: exercises `GET /healthz`, `GET /readyz`, `GET /metrics`, `GET /agents`, and `GET /agents/rules`
-- **`RoutingUser`**: upserts a test agent, calls `POST /route`, stores returned `request_id` values, and submits `POST /feedback`
+The end-of-run summary includes:
 
-The file seeds an agent so route requests have a valid catalog to work with.
-It also validates startup seeding, verifies routed responses include a `request_id` and `primary.agent_id`, and treats stale feedback (`410`) as an expected outcome instead of a load-test failure.
+- route success and failure counts
+- feedback success and failure counts
+- observed primary-agent distribution for each task family
+- expected-agent win rate for each family
+- time-to-preference for each family once the rolling win rate crosses the threshold
+- Locust total RPS and p95 latency
+- Prometheus snapshots for:
+  - `agent_router_requests_total`
+  - `agent_router_request_latency_ms_sum`
+  - `agent_router_request_latency_ms_count`
+  - `agent_router_routings_total`
+  - `agent_router_bandit_updates_total`
+  - `agent_router_feedback_queue_depth`
+  - `agent_router_cache_hits_total`
+  - `agent_router_route_cache_hits_total`
+  - `agent_router_inflight_requests`
+  - `agent_router_routing_log_queue_depth`
 
-## [./pyproject.toml](./pyproject.toml)
+## Recommended app settings
 
-A new dependency group was added:
-
-```toml
-[dependency-groups]
-load = [
-    "locust>=2.37,<3",
-]
-```
-
-This allows Locust to run with:
+For learning-sensitive benchmarks, disable route caching so cache hits do not hide the bandit signal:
 
 ```bash
-uv run --group load locust --help
+export ROUTE_CACHE_TTL_S=0
 ```
 
-## [./deploy/docker-compose.yml](./deploy/docker-compose.yml)
+For the current SQLite-focused benchmark phase:
 
-Compose now starts:
-
-1. **`agent-router`** on port `3721`
-2. **`prometheus`** on port `9090`
-
-Prometheus mounts [./deploy/prometheus.yml](./deploy/prometheus.yml) and stores its data in a named volume.
-
-The Compose service also now:
-
-- waits for `agent-router` to become healthy before Prometheus starts
-- retains Prometheus data for `15d`
-- binds the app to `127.0.0.1:3721` and Prometheus to `127.0.0.1:9090` so both are reachable through SSH tunneling but not exposed to the whole network by default
-
-## [./Makefile](./Makefile)
-
-New targets:
-
-```makefile
-monitoring-up
-load-test
-load-test-ui
+```bash
+export EMBED_PROVIDER=mock
+export ROUTE_CACHE_TTL_S=0
 ```
 
-## Mac mini deployment options
+For the production-like inference phase:
 
-## Option 1: Docker Compose for app + Prometheus, Locust on demand
+```bash
+export EMBED_PROVIDER=onnx_local
+export ROUTE_CACHE_TTL_S=0
+```
 
-This is the most convenient setup for a Mac mini you SSH into.
+## Start the stack
 
-### Start the stack
+### Option 1: Docker Compose for app + Prometheus
 
 ```bash
 docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
-Or with the Makefile shortcut:
+Or:
 
 ```bash
 make monitoring-up
 ```
 
-### Verify it
-
-```bash
-curl http://127.0.0.1:3721/healthz
-curl http://127.0.0.1:3721/metrics | head
-curl http://127.0.0.1:9090/-/healthy
-```
-
-### Open Prometheus
-
-- **UI**: `http://<mac-mini>:9090`
-- If using SSH tunneling:
-
-```bash
-ssh -L 9090:127.0.0.1:9090 -L 3721:127.0.0.1:3721 <user>@<mac-mini>
-```
-
-## Option 2: Run app directly with `uv`, run Prometheus separately
-
-If you do not want Docker for the app:
+### Option 2: Run the app directly
 
 ```bash
 uv sync
 export EMBED_PROVIDER=mock
+export ROUTE_CACHE_TTL_S=0
 uv run uvicorn agent_router.main:app --host 0.0.0.0 --port 3721
 ```
 
-If Prometheus runs outside Compose, the scrape target in [./deploy/prometheus.yml](./deploy/prometheus.yml) should be changed from `agent-router:3721` to either:
+If Prometheus runs outside Compose, update [deploy/prometheus.yml](./deploy/prometheus.yml) to scrape the correct host:
 
-- `127.0.0.1:3721` when Prometheus runs directly on the Mac mini
+- `agent-router:3721` for same-network Compose
+- `127.0.0.1:3721` when Prometheus runs directly on the host
 - `host.docker.internal:3721` when Prometheus runs in Docker and the app runs on the host
 
-## Running Locust on the Mac mini
+## Smoke checks
 
-Install dependencies:
+Run these before load:
 
 ```bash
-uv sync
+curl http://127.0.0.1:3721/healthz
+curl http://127.0.0.1:3721/readyz
+curl http://127.0.0.1:3721/metrics | head
+curl http://127.0.0.1:9090/-/healthy
 ```
 
-Run Locust headless:
+## Steady-state learning benchmark
+
+This run is intended to prove the bandit is learning while the system stays healthy.
+
+```bash
+make load-test-learning
+```
+
+Equivalent direct command:
 
 ```bash
 uv run --group load locust -f tests/load/locustfile.py \
-  --headless -u 50 -r 5 -t 60s \
-  --html=load_report.html --host=http://127.0.0.1:3721
+  --headless -u 30 -r 5 -t 180s \
+  --benchmark-mode=learning \
+  --runtime-phase=mock \
+  --preference-threshold=0.8 \
+  --preference-window=20 \
+  --summary-json=load_learning_summary.json \
+  --html=load_learning_report.html \
+  --host=http://127.0.0.1:3721
 ```
 
-Run Locust with the web UI:
+What to expect in a healthy run:
+
+- `agent_router_bandit_updates_total` increases throughout the test
+- `agent_router_feedback_queue_depth` stays bounded and ideally returns near zero between cycles
+- each task family trends toward its expected agent
+- time-to-preference is recorded for at least one family
+
+## Ramp-to-failure benchmark
+
+This run is intended to find the practical ceiling and expose contention.
 
 ```bash
-uv run --group load locust -f tests/load/locustfile.py --host=http://127.0.0.1:3721
+make load-test-ramp
 ```
 
-Then access:
-
-- **Locust UI**: `http://<mac-mini>:8089`
-
-Or use SSH tunneling:
+Equivalent direct command:
 
 ```bash
-ssh -L 8089:127.0.0.1:8089 <user>@<mac-mini>
+uv run python scripts/run_locust_ramp.py \
+  --host=http://127.0.0.1:3721 \
+  --runtime-phase=mock \
+  --spawn-rate=5 \
+  --stages=10x30,20x30,30x30 \
+  --summary-json=load_ramp_summary.json
 ```
 
-## Recommended workflow for your Mac mini
+Suggested stop conditions:
 
-1. Clone the repo
-2. Run `uv sync`
-3. Start `docker compose -f deploy/docker-compose.yml up -d --build`
-4. Confirm the app at `127.0.0.1:3721` and Prometheus at `127.0.0.1:9090`
-5. Use SSH port forwarding when connecting from another machine
-6. Run Locust from the repo only when you want load
+- p95 latency breaches your acceptable limit
+- non-2xx rate begins climbing materially
+- `agent_router_feedback_queue_depth` keeps growing instead of draining
+- `/readyz` starts returning non-200 under sustained pressure
 
-## Notes
+## Switching from mock to ONNX
 
-- **`EMBED_PROVIDER=mock`** is the easiest setup for Prometheus and Locust validation.
-- If you later switch to `onnx_local`, download the model with `make download-model`.
-- The existing application already exposes Prometheus metrics at `GET /metrics`; this change adds the missing repo-managed runtime files around that endpoint.
+The workload does not change. Only restart the app with the ONNX embedder and annotate the Locust run:
+
+```bash
+export EMBED_PROVIDER=onnx_local
+export ROUTE_CACHE_TTL_S=0
+make load-test-learning LOCUST_RUNTIME_PHASE=onnx_local
+make load-test-ramp LOCUST_RUNTIME_PHASE=onnx_local
+```
+
+Interpretation guidance:
+
+- If p95 jumps sharply but feedback backlog stays manageable, embedding cost is likely dominating.
+- If backlog and request latency grow together even with `mock`, SQLite write contention is likely dominating.
+
+## Reading the outputs
+
+Artifacts written by the suggested commands:
+
+- `load_learning_report.html`
+- `load_learning_summary.json`
+- `load_ramp_stage_01.html` and matching per-stage artifacts
+- `load_ramp_summary.json`
+
+Use the HTML report for request-level latency and error charts.
+Use the JSON summary to compare:
+
+- RPS between runs
+- p95 latency between runs
+- win rate by task family
+- time-to-preference by task family
+- maximum feedback queue depth
+- stage-by-stage load model, bottleneck classification, changes, and measured limit statement
+
+## Current limitations
+
+- This harness measures the current SQLite-backed app; it does not migrate the service to Postgres.
+- `runtime_phase` is metadata only; the app must still be started with the matching `EMBED_PROVIDER`.
+- The harness reports Prometheus snapshots from the app under test, not from a separate long-term storage system.

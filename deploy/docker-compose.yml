@@ -3,12 +3,18 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - "127.0.0.1:3721:3721"
     volumes:
-      - ../data:/data
       - ../models:/app/models:ro
     environment:
+      DATABASE_URL: postgresql+asyncpg://agent_router:agent_router@postgres:5432/agent_router
+      REDIS_URL: redis://redis:6379/0
       EMBED_PROVIDER: mock
       LOG_LEVEL: info
       LOG_FORMAT: json
@@ -22,6 +28,37 @@ services:
       timeout: 2s
       retries: 3
       start_period: 15s
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: agent_router
+      POSTGRES_USER: agent_router
+      POSTGRES_PASSWORD: agent_router
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agent_router -d agent_router"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
     restart: unless-stopped
 
   prometheus:
@@ -42,3 +79,5 @@ services:
 
 volumes:
   prometheus-data:
+  postgres-data:
+  redis-data:

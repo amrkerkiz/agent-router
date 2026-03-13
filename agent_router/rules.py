@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-import aiosqlite
-
+from agent_router.db import DatabaseConnection
 from agent_router.schemas import RouteContext, RuleEffect, RuleType
 
 
@@ -80,7 +78,7 @@ class RuleEngine:
         return [], None
 
     @classmethod
-    async def load_from_db(cls, conn: aiosqlite.Connection) -> RuleEngine:
+    async def load_from_db(cls, conn: DatabaseConnection) -> RuleEngine:
         """Load all rules from the rule_set table and return a RuleEngine."""
         rows = await conn.execute_fetchall(
             "SELECT id, rule_type, effect, agent_ids, pattern, priority FROM rule_set"
@@ -91,7 +89,7 @@ class RuleEngine:
         return cls(rules)
 
 
-def _rules_from_row(row: sqlite3.Row) -> list[Rule]:
+def _rules_from_row(row: tuple[object, ...]) -> list[Rule]:
     """Parse a DB row into one Rule per agent_id."""
     rule_id: str = str(row[0])
     rule_type = RuleType(str(row[1]))

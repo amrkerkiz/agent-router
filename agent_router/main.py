@@ -11,6 +11,7 @@ from time import perf_counter
 from typing import Any, cast
 from uuid import uuid4
 
+from cashews import cache
 from fastapi import Body, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -21,8 +22,8 @@ from slowapi.util import get_remote_address
 from agent_router import metrics
 from agent_router.bandit import LinUCBBandit
 from agent_router.config import Settings, get_settings
-from agent_router.db import get_db_conn, run_migrations
-from agent_router.embed import build_embedder
+from agent_router.db import close_all_engines, get_db_conn, run_migrations
+from agent_router.embed import build_embedder, configure_cache
 from agent_router.feedback import feedback_processor_loop
 from agent_router.router import (
     RouteLogEntry,
@@ -65,6 +66,29 @@ def _remember_recent_route(app: FastAPI, entry: RouteLogEntry) -> None:
         recent_routes.pop(oldest_request_id, None)
 
 
+async def _database_component_status(settings: Settings) -> dict[str, str]:
+    """Return live database readiness details for the current settings."""
+    component = {"backend": settings.database_backend, "status": "ok"}
+    try:
+        async with get_db_conn(settings) as conn:
+            row = await conn.execute_fetchone("SELECT 1")
+        if row != (1,):
+            component["status"] = "error"
+    except Exception:
+        component["status"] = "error"
+    return component
+
+
+async def _cache_component_status(settings: Settings) -> dict[str, str]:
+    """Return live cache readiness details for the current settings."""
+    component = {"backend": settings.cache_backend, "status": "ok"}
+    try:
+        await cache.get("health:readyz", default=None)
+    except Exception:
+        component["status"] = "error"
+    return component
+
+
 def _resolve_log_batch(
     first_item: tuple[RouteLogEntry, asyncio.Future[None] | None],
     queue: asyncio.Queue[tuple[RouteLogEntry, asyncio.Future[None] | None]],
@@ -80,12 +104,30 @@ def _resolve_log_batch(
     return batch
 
 
+def _update_routing_log_queue_depth(
+    queue: asyncio.Queue[tuple[RouteLogEntry, asyncio.Future[None] | None]],
+) -> None:
+    """Sync the queued-routing-log gauge to the current queue size."""
+    metrics.routing_log_queue_depth.set(float(queue.qsize()))
+
+
+def _resolve_route_template(request: Request) -> str:
+    """Return a normalized route label for Prometheus series."""
+    route = request.scope.get("route")
+    path = getattr(route, "path_format", None) or getattr(route, "path", None)
+    normalized = path if isinstance(path, str) else request.url.path
+    path_params = request.path_params
+    for key, value in path_params.items():
+        normalized = normalized.replace(str(value), f"{{{key}}}")
+    return normalized
+
+
 async def _persist_log_batch(
     app: FastAPI, batch: list[tuple[RouteLogEntry, asyncio.Future[None] | None]]
 ) -> None:
     """Persist one batch of routing logs in a single transaction."""
     settings: Settings = app.state.settings
-    async with get_db_conn(settings.db_path) as conn:
+    async with get_db_conn(settings) as conn:
         for entry, _ack in batch:
             await persist_routing_log(conn, entry)
         await conn.commit()
@@ -116,6 +158,7 @@ async def _routing_log_writer_loop(app: FastAPI) -> None:
     )
     while True:
         item = await queue.get()
+        _update_routing_log_queue_depth(queue)
         batch = _resolve_log_batch(item, queue)
         try:
             await _persist_log_batch(app, batch)
@@ -126,6 +169,7 @@ async def _routing_log_writer_loop(app: FastAPI) -> None:
         finally:
             for _item in batch:
                 queue.task_done()
+            _update_routing_log_queue_depth(queue)
 
 
 @asynccontextmanager
@@ -136,16 +180,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.inflight_requests = 0
     app.state.recent_routes = {}
     app.state.routing_log_queue = asyncio.Queue()
+    metrics.inflight_requests.set(0)
+    metrics.routing_log_queue_depth.set(0)
+    metrics.feedback_queue_depth.set(0)
     settings = _resolve_settings(app)
     app.state.settings = settings
-    await run_migrations(settings.db_path)
+    await run_migrations(settings)
+    await configure_cache(settings)
     embedder = build_embedder(settings)
     scorer = SemanticScorer(embedder)
     bandit = LinUCBBandit(
         alpha=settings.bandit_alpha,
         projection_dim=settings.bandit_projection_dim,
     )
-    async with get_db_conn(settings.db_path) as conn:
+    async with get_db_conn(settings) as conn:
         rows = await conn.execute_fetchall("SELECT id, anchor_phrases FROM agents")
         agents_data = [{"agent_id": row[0], "anchors": json.loads(row[1])} for row in rows]
         agent_rows = await conn.execute_fetchall("SELECT id, name FROM agents")
@@ -158,10 +206,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.routing_engine = RoutingEngine(embedder, scorer, bandit, settings)
     app.state.routing_engine.replace_agents({row[0]: row[1] for row in agent_rows})
     app.state.routing_engine.replace_rule_engine(rule_engine)
+    await app.state.routing_engine.ensure_cache_namespace()
     app.state.ready = True
     loop_task = asyncio.create_task(
         feedback_processor_loop(
-            db_factory=lambda: get_db_conn(settings.db_path),
+            db_factory=lambda: get_db_conn(settings),
             bandit=bandit,
             embedder=embedder,
             settings=settings,
@@ -180,6 +229,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await loop_task
         with suppress(asyncio.CancelledError):
             await routing_log_task
+        await cache.close()
+        await close_all_engines()
         app.state.ready = False
 
 
@@ -209,30 +260,43 @@ def create_app() -> FastAPI:
         if getattr(request.app.state, "shutting_down", False):
             return JSONResponse({"detail": "Server shutting down"}, status_code=503)
         request_id = request.headers.get("X-Request-ID", str(uuid4()))
-        app.state.inflight_requests += 1
+        route_label = request.url.path
+        track_inflight = route_label != "/metrics"
+        if track_inflight:
+            app.state.inflight_requests += 1
+            metrics.inflight_requests.set(float(app.state.inflight_requests))
         start = perf_counter()
         status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
         try:
             response = await call_next(request)
             status_code = response.status_code
+            route_label = _resolve_route_template(request)
         except Exception:
             metrics.requests_total.labels(
                 method=request.method,
-                endpoint=request.url.path,
+                route=route_label,
                 status=str(status_code),
             ).inc()
-            metrics.request_latency_ms.observe((perf_counter() - start) * 1000)
-            app.state.inflight_requests -= 1
+            metrics.request_latency_ms.labels(
+                method=request.method,
+                route=route_label,
+            ).observe((perf_counter() - start) * 1000)
             raise
+        finally:
+            if track_inflight:
+                app.state.inflight_requests -= 1
+                metrics.inflight_requests.set(float(app.state.inflight_requests))
 
         metrics.requests_total.labels(
             method=request.method,
-            endpoint=request.url.path,
+            route=route_label,
             status=str(status_code),
         ).inc()
-        metrics.request_latency_ms.observe((perf_counter() - start) * 1000)
+        metrics.request_latency_ms.labels(
+            method=request.method,
+            route=route_label,
+        ).observe((perf_counter() - start) * 1000)
         response.headers["X-Request-ID"] = request_id
-        app.state.inflight_requests -= 1
         return response
 
     @app.get("/healthz")
@@ -247,14 +311,34 @@ def create_app() -> FastAPI:
         embed_provider = getattr(
             getattr(request.app.state, "settings", None), "embed_provider", "unknown"
         )
+        settings: Settings | None = getattr(request.app.state, "settings", None)
+        embedding_status = "ok" if is_ready else "starting"
+        database_component = (
+            await _database_component_status(settings)
+            if is_ready and settings is not None
+            else {"backend": "unknown", "status": "starting"}
+        )
+        cache_component = (
+            await _cache_component_status(settings)
+            if is_ready and settings is not None
+            else {"backend": "unknown", "status": "starting"}
+        )
         components: dict[str, Any] = {
-            "embedding": {"provider": embed_provider, "status": "ok"},
-            "database": {"status": "ok"},
+            "embedding": {"provider": embed_provider, "status": embedding_status},
+            "database": database_component,
+            "cache": cache_component,
         }
-        overall = "ok" if is_ready else "starting"
+        if not is_ready:
+            overall = "starting"
+        elif database_component["status"] != "ok" or cache_component["status"] != "ok":
+            overall = "error"
+        else:
+            overall = "ok"
         return JSONResponse(
             {"status": overall, "components": components},
-            status_code=status.HTTP_200_OK if is_ready else status.HTTP_503_SERVICE_UNAVAILABLE,
+            status_code=(
+                status.HTTP_200_OK if overall == "ok" else status.HTTP_503_SERVICE_UNAVAILABLE
+            ),
         )
 
     @app.post("/route", response_model=RouteResponse)
@@ -295,19 +379,16 @@ def create_app() -> FastAPI:
             _remember_recent_route(request.app, entry)
             ack: asyncio.Future[None] = asyncio.get_running_loop().create_future()
             request.app.state.routing_log_queue.put_nowait((entry, ack))
+            _update_routing_log_queue_depth(request.app.state.routing_log_queue)
             with suppress(TimeoutError, RuntimeError):
                 await asyncio.wait_for(ack, timeout=_ROUTING_LOG_ACK_TIMEOUT_S)
-            metrics.routings_total.labels(
-                strategy=response.routing_strategy,
-                agent_id=response.primary.agent_id,
-            ).inc()
         return response
 
     @app.post("/feedback", response_model=FeedbackAck)
     async def submit_feedback(payload: FeedbackRequest, request: Request) -> FeedbackAck:
         """Accept feedback, validate staleness, and queue for bandit update."""
         settings: Settings = request.app.state.settings
-        async with get_db_conn(settings.db_path) as conn:
+        async with get_db_conn(settings) as conn:
             log_rows = await conn.execute_fetchall(
                 "SELECT created_at FROM routing_log WHERE request_id = ?",
                 (payload.request_id,),
@@ -330,11 +411,12 @@ def create_app() -> FastAPI:
                     status_code=status.HTTP_410_GONE,
                     detail="Routing log entry is too old to accept feedback.",
                 )
-            cur = await conn.execute(
-                """INSERT OR IGNORE INTO feedback
+            result = await conn.execute(
+                """INSERT INTO feedback
                    (id, request_id, agent_id, outcome, reward, latency_ms,
                     quality_score, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(request_id) DO NOTHING""",
                 (
                     str(uuid4()),
                     payload.request_id,
@@ -346,7 +428,7 @@ def create_app() -> FastAPI:
                     datetime.now(UTC).isoformat(),
                 ),
             )
-            queued = cur.rowcount > 0
+            queued = result.rowcount > 0
             await conn.commit()
             pending_rows = list(
                 await conn.execute_fetchall(
@@ -355,6 +437,8 @@ def create_app() -> FastAPI:
             )
             if pending_rows:
                 metrics.feedback_queue_depth.set(float(pending_rows[0][0]))
+            else:
+                metrics.feedback_queue_depth.set(0)
         return FeedbackAck(
             accepted=True,
             queued_for_processing=queued,
@@ -365,7 +449,7 @@ def create_app() -> FastAPI:
     async def list_agents(request: Request) -> list[dict[str, Any]]:
         """Return the current agent catalog."""
         settings: Settings = request.app.state.settings
-        async with get_db_conn(settings.db_path) as conn:
+        async with get_db_conn(settings) as conn:
             rows = await conn.execute_fetchall(
                 "SELECT id, name, description, tags, anchor_phrases FROM agents"
             )
@@ -384,7 +468,7 @@ def create_app() -> FastAPI:
     async def list_rules(request: Request) -> list[dict[str, Any]]:
         """Return the current rule set."""
         settings: Settings = request.app.state.settings
-        async with get_db_conn(settings.db_path) as conn:
+        async with get_db_conn(settings) as conn:
             rows = await conn.execute_fetchall(
                 "SELECT id, rule_type, effect, agent_ids, pattern, priority FROM rule_set"
             )
@@ -420,7 +504,7 @@ def create_app() -> FastAPI:
         rule_id = str(uuid4())
         agent_ids_json = json.dumps([payload.agent_id])
         pattern_val = payload.pattern or ""
-        async with get_db_conn(settings.db_path) as conn:
+        async with get_db_conn(settings) as conn:
             await conn.execute(
                 """INSERT INTO rule_set (id, name, rule_type, pattern, agent_ids, priority, effect)
                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
@@ -437,13 +521,14 @@ def create_app() -> FastAPI:
             await conn.commit()
         engine: RoutingEngine = request.app.state.routing_engine
         engine.replace_rule_engine(await _load_rule_engine(settings))
+        await engine.invalidate_route_cache()
         return {"id": rule_id}
 
     @app.get("/agents/{agent_id}")
     async def get_agent(agent_id: str, request: Request) -> dict[str, Any]:
         """Return a single agent record."""
         settings: Settings = request.app.state.settings
-        async with get_db_conn(settings.db_path) as conn:
+        async with get_db_conn(settings) as conn:
             rows = await conn.execute_fetchall(
                 "SELECT id, name, description, tags, anchor_phrases FROM agents WHERE id = ?",
                 (agent_id,),
@@ -465,7 +550,7 @@ def create_app() -> FastAPI:
         """Create or update an agent and trigger background anchor re-embedding."""
         settings: Settings = request.app.state.settings
         now = datetime.now(UTC).isoformat()
-        async with get_db_conn(settings.db_path) as conn:
+        async with get_db_conn(settings) as conn:
             await conn.execute(
                 """INSERT INTO agents (id, name, description, tags, anchor_phrases, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?)
@@ -487,6 +572,7 @@ def create_app() -> FastAPI:
             await conn.commit()
         engine: RoutingEngine = request.app.state.routing_engine
         engine.upsert_agent(agent_id, payload.name)
+        await engine.invalidate_route_cache()
         scorer: SemanticScorer = request.app.state.scorer
         asyncio.create_task(
             scorer.update_agent({"agent_id": agent_id, "anchors": payload.anchor_phrases})
@@ -497,7 +583,7 @@ def create_app() -> FastAPI:
     async def delete_agent(agent_id: str, request: Request) -> dict[str, str]:
         """Delete an agent and remove its in-memory routing state."""
         settings: Settings = request.app.state.settings
-        async with get_db_conn(settings.db_path) as conn:
+        async with get_db_conn(settings) as conn:
             await conn.execute("DELETE FROM agents WHERE id = ?", (agent_id,))
             await conn.execute("DELETE FROM bandit_state WHERE agent_id = ?", (agent_id,))
             await conn.execute(
@@ -508,6 +594,7 @@ def create_app() -> FastAPI:
         engine: RoutingEngine = request.app.state.routing_engine
         engine.delete_agent(agent_id)
         engine.replace_rule_engine(await _load_rule_engine(settings))
+        await engine.invalidate_route_cache()
         scorer: SemanticScorer = request.app.state.scorer
         scorer.remove_agent(agent_id)
         bandit: LinUCBBandit = request.app.state.bandit
@@ -525,7 +612,7 @@ def create_app() -> FastAPI:
 
 async def _load_rule_engine(settings: Settings) -> RuleEngine:
     """Load a fresh rule engine from the database."""
-    async with get_db_conn(settings.db_path) as conn:
+    async with get_db_conn(settings) as conn:
         return await RuleEngine.load_from_db(conn)
 
 

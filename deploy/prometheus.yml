@@ -8,3 +8,7 @@ scrape_configs:
     static_configs:
       - targets:
           - "agent-router:3721"
+          # Same-network Docker Compose target.
+          # Use "127.0.0.1:3721" when Prometheus runs directly on the host.
+          # Use "host.docker.internal:3721" when Prometheus runs in Docker
+          # and the app runs on the host.

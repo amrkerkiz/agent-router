@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sqlite3
 from collections.abc import Callable, Iterable
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
-
-import aiosqlite
+from typing import cast
 
 from agent_router import metrics
 from agent_router.bandit import LinUCBBandit
 from agent_router.config import Settings
+from agent_router.db import DatabaseConnection
 from agent_router.embed import EmbedderBase
 from agent_router.schemas import OutcomeEnum
 
@@ -67,8 +66,8 @@ def compute_reward(
 
 
 async def _process_feedback_batch(
-    conn: aiosqlite.Connection,
-    rows: Iterable[sqlite3.Row],
+    conn: DatabaseConnection,
+    rows: Iterable[tuple[object, ...]],
     bandit: LinUCBBandit,
     embedder: EmbedderBase,
     settings: Settings,
@@ -76,12 +75,12 @@ async def _process_feedback_batch(
     """Update bandit weights for a batch of feedback rows and mark them processed."""
     processed_ids: list[str] = []
     for row in rows:
-        feedback_id: str = row[0]
-        agent_id: str = row[1]
-        outcome = OutcomeEnum(row[2])
-        latency_ms: float | None = row[3]
-        quality_score: float | None = row[4]
-        task: str = row[5]
+        feedback_id = cast(str, row[0])
+        agent_id = cast(str, row[1])
+        outcome = OutcomeEnum(cast(str, row[2]))
+        latency_ms = cast(float | None, row[3])
+        quality_score = cast(float | None, row[4])
+        task = cast(str, row[5])
         reward = compute_reward(outcome, latency_ms, quality_score, settings)
         task_vec = await embedder.embed(task)
         bandit.update(agent_id, task_vec, reward)
@@ -102,10 +101,12 @@ async def _process_feedback_batch(
     )
     if pending_rows:
         metrics.feedback_queue_depth.set(float(pending_rows[0][0]))
+    else:
+        metrics.feedback_queue_depth.set(0)
 
 
 async def feedback_processor_loop(
-    db_factory: Callable[[], AbstractAsyncContextManager[aiosqlite.Connection]],
+    db_factory: Callable[[], AbstractAsyncContextManager[DatabaseConnection]],
     bandit: LinUCBBandit,
     embedder: EmbedderBase,
     settings: Settings,
@@ -129,6 +130,15 @@ async def feedback_processor_loop(
                     (settings.bandit_update_batch_size,),
                 )
                 if not rows:
+                    pending_rows = list(
+                        await conn.execute_fetchall(
+                            "SELECT COUNT(*) FROM feedback WHERE processed_at IS NULL"
+                        )
+                    )
+                    if pending_rows:
+                        metrics.feedback_queue_depth.set(float(pending_rows[0][0]))
+                    else:
+                        metrics.feedback_queue_depth.set(0)
                     continue
                 await _process_feedback_batch(conn, rows, bandit, embedder, settings)
         except asyncio.CancelledError:

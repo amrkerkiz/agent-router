@@ -43,6 +43,19 @@ def test_given_env_var_override_when_building_settings_then_reads_env(
     assert settings.port == 9000
 
 
+def test_given_database_url_when_building_settings_then_property_uses_it() -> None:
+    settings = Settings(
+        embed_provider="mock",
+        database_url="postgresql+asyncpg://user:pass@localhost:5432/agent_router",
+    )
+    assert settings.resolved_database_url == settings.database_url
+
+
+def test_given_redis_url_when_building_settings_then_property_uses_it() -> None:
+    settings = Settings(embed_provider="mock", redis_url="redis://localhost:6379/0")
+    assert settings.resolved_cache_url == "redis://localhost:6379/0"
+
+
 def test_get_settings_returns_cached_instance() -> None:
     from agent_router.config import get_settings
 

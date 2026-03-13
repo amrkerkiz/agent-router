@@ -3,21 +3,23 @@
 from __future__ import annotations
 
 import hashlib
-import time
+import json
 from dataclasses import dataclass
 from uuid import uuid4
 
-import aiosqlite
+from cashews import cache
 
 from agent_router import metrics
 from agent_router.bandit import LinUCBBandit
 from agent_router.combiner import combine
 from agent_router.config import Settings
+from agent_router.db import DatabaseConnection
 from agent_router.embed import CachedEmbedder
 from agent_router.rules import RuleEngine
 from agent_router.schemas import (
     AgentRecommendation,
     AgentScores,
+    RouteContext,
     RouteRequest,
     RouteResponse,
     RoutingStrategy,
@@ -31,6 +33,7 @@ _FALLBACK_AGENT = AgentRecommendation(
     confidence=0.0,
     reasoning="No agents registered.",
 )
+_ROUTE_CACHE_NAMESPACE_KEY = "route-cache:catalog-namespace"
 
 
 @dataclass(frozen=True)
@@ -47,8 +50,17 @@ class RouteLogEntry:
     alternatives: list[AgentRecommendation]
 
 
-def _cache_key(task: str, top_k: int) -> str:
-    raw = f"{task}|{top_k}"
+def _serialise_context(context: RouteContext | None) -> str:
+    """Return a canonical context representation for cache key construction."""
+    if context is None:
+        return "null"
+    payload = context.model_dump(mode="json")
+    payload["tags"] = sorted(payload.get("tags", []))
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+def _cache_key(task: str, top_k: int, context: RouteContext | None) -> str:
+    raw = f"{task}|{top_k}|{_serialise_context(context)}"
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -82,42 +94,58 @@ class RoutingEngine:
         self._scorer = scorer
         self._bandit = bandit
         self._settings = settings
-        self._cache: dict[str, tuple[float, RouteResponse]] = {}
         self._agent_map: dict[str, str] = {}
         self._rule_engine = RuleEngine([])
 
     def replace_agents(self, agent_map: dict[str, str]) -> None:
         """Replace the in-memory agent catalog used by the hot path."""
         self._agent_map = dict(agent_map)
-        self._cache.clear()
 
     def upsert_agent(self, agent_id: str, agent_name: str) -> None:
         """Upsert one agent in the in-memory catalog."""
         self._agent_map[agent_id] = agent_name
-        self._cache.clear()
 
     def delete_agent(self, agent_id: str) -> None:
         """Remove one agent from the in-memory catalog."""
         self._agent_map.pop(agent_id, None)
-        self._cache.clear()
 
     def replace_rule_engine(self, rule_engine: RuleEngine) -> None:
         """Replace the in-memory rule engine."""
         self._rule_engine = rule_engine
-        self._cache.clear()
 
-    def _get_cached(self, key: str, ttl: float) -> RouteResponse | None:
+    async def ensure_cache_namespace(self) -> str:
+        """Return the shared cache namespace used to isolate route-cache generations."""
+        namespace = await cache.get(_ROUTE_CACHE_NAMESPACE_KEY, default=None)
+        if namespace is None:
+            namespace = str(uuid4())
+            await cache.set(_ROUTE_CACHE_NAMESPACE_KEY, namespace)
+        return str(namespace)
+
+    async def invalidate_route_cache(self) -> None:
+        """Advance the shared route-cache namespace after catalog or rule changes."""
+        await cache.set(_ROUTE_CACHE_NAMESPACE_KEY, str(uuid4()))
+
+    async def _get_cached(self, key: str, ttl: float) -> RouteResponse | None:
         """Return a cached response if still valid, otherwise None."""
-        if ttl > 0 and key in self._cache:
-            expires_at, cached = self._cache[key]
-            if time.monotonic() < expires_at:
-                return RouteResponse(
-                    request_id=str(uuid4()),
-                    routing_strategy=RoutingStrategy.cache_hit,
-                    cache_hit=True,
-                    primary=cached.primary,
-                    alternatives=cached.alternatives,
-                )
+        if ttl <= 0:
+            return None
+        cached = await cache.get(key, default=None)
+        if cached is not None:
+            metrics.route_cache_lookups_total.labels(result="hit").inc()
+            metrics.route_cache_hits_total.inc()
+            cached_response = RouteResponse.model_validate(cached)
+            metrics.routings_total.labels(
+                strategy=RoutingStrategy.cache_hit.value,
+                agent_id=cached_response.primary.agent_id,
+            ).inc()
+            return RouteResponse(
+                request_id=str(uuid4()),
+                routing_strategy=RoutingStrategy.cache_hit,
+                cache_hit=True,
+                primary=cached_response.primary,
+                alternatives=cached_response.alternatives,
+            )
+        metrics.route_cache_lookups_total.labels(result="miss").inc()
         return None
 
     def _build_recommendation(
@@ -208,12 +236,13 @@ class RoutingEngine:
             bandit_scores.setdefault(agent_id, bandit_scores.get(agent_id, 0.0))
             score_map[agent_id] = score
 
-    def _route_exclusive(
+    async def _route_exclusive(
         self,
         matched_agents: list[str],
         request_id: str,
         key: str,
         ttl: float,
+        record_metrics: bool,
     ) -> RouteResponse:
         """Short-circuit and return an exclusive rule response."""
         primary_id = matched_agents[0] if matched_agents else "unknown"
@@ -229,21 +258,24 @@ class RoutingEngine:
             alternatives=[],
         )
         if ttl > 0:
-            self._cache[key] = (time.monotonic() + ttl, response)
-        metrics.routings_total.labels(
-            strategy=RoutingStrategy.rule_exclusive.value,
-            agent_id=primary_id,
-        ).inc()
+            await cache.set(key, response.model_dump(mode="json"), expire=ttl)
+        if record_metrics:
+            metrics.routings_total.labels(
+                strategy=RoutingStrategy.rule_exclusive.value,
+                agent_id=primary_id,
+            ).inc()
         return response
 
     async def route(self, payload: RouteRequest) -> RouteResponse:
         """Execute the routing pipeline."""
         options = payload.options
         top_k = options.top_k if options else 3
+        record_routing_metrics = not (options.dry_run if options else False)
         ttl = self._settings.route_cache_ttl_s
-        key = _cache_key(payload.task, top_k)
+        namespace = await self.ensure_cache_namespace()
+        key = _cache_key(f"{namespace}:{payload.task}", top_k, payload.context)
 
-        cached = self._get_cached(key, ttl)
+        cached = await self._get_cached(key, ttl)
         if cached is not None:
             return cached
 
@@ -252,11 +284,12 @@ class RoutingEngine:
         matched_agents, rule_effect = self._rule_engine.evaluate(payload.task, payload.context)
 
         if rule_effect == RuleEffect.exclusive:
-            return self._route_exclusive(
+            return await self._route_exclusive(
                 matched_agents=matched_agents,
                 request_id=request_id,
                 key=key,
                 ttl=ttl,
+                record_metrics=record_routing_metrics,
             )
 
         if not agent_ids:
@@ -298,13 +331,14 @@ class RoutingEngine:
             primary=primary_rec,
             alternatives=alternatives,
         )
-        metrics.routings_total.labels(
-            strategy=strategy.value,
-            agent_id=primary_rec.agent_id,
-        ).inc()
+        if record_routing_metrics:
+            metrics.routings_total.labels(
+                strategy=strategy.value,
+                agent_id=primary_rec.agent_id,
+            ).inc()
 
         if ttl > 0:
-            self._cache[key] = (time.monotonic() + ttl, response)
+            await cache.set(key, response.model_dump(mode="json"), expire=ttl)
 
         return response
 
@@ -329,15 +363,16 @@ def build_route_log_entry(
 
 
 async def persist_routing_log(
-    conn: aiosqlite.Connection,
+    conn: DatabaseConnection,
     entry: RouteLogEntry,
 ) -> None:
     """Write a routing decision and its alternatives to the database."""
     routing_log_id = str(uuid4())
     await conn.execute(
-        """INSERT OR IGNORE INTO routing_log
+        """INSERT INTO routing_log
            (id, request_id, task, chosen_agent_id, strategy, confidence, latency_ms, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(request_id) DO NOTHING""",
         (
             routing_log_id,
             entry.request_id,

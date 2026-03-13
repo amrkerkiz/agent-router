@@ -1,5 +1,6 @@
 """Tests for the feedback API endpoint."""
 
+import asyncio
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -61,6 +62,19 @@ async def test_given_valid_request_id_when_feedback_submitted_then_accepted(
     assert body["queued_for_processing"] is True
 
 
+async def test_given_feedback_submitted_when_metrics_scraped_then_queue_depth_metric_present(
+    feedback_client: AsyncClient,
+) -> None:
+    route_r = await feedback_client.post("/route", json={"task": "write a test"})
+    request_id = route_r.json()["request_id"]
+    await feedback_client.post(
+        "/feedback",
+        json={"request_id": request_id, "agent_id": "coder", "outcome": "success"},
+    )
+    metrics_r = await feedback_client.get("/metrics")
+    assert b"agent_router_feedback_queue_depth" in metrics_r.content
+
+
 async def test_given_duplicate_feedback_when_submitted_twice_then_idempotent(
     feedback_client: AsyncClient,
 ) -> None:
@@ -80,11 +94,19 @@ async def test_given_stale_routing_log_when_feedback_submitted_then_410(
     request_id = route_r.json()["request_id"]
     old_ts = (datetime.now(UTC) - timedelta(hours=25)).isoformat()
     async with aiosqlite.connect(tmp_db_path) as conn:
-        await conn.execute(
-            "UPDATE routing_log SET created_at = ? WHERE request_id = ?",
-            (old_ts, request_id),
-        )
+        updated = 0
+        for _ in range(20):
+            cur = await conn.execute(
+                "UPDATE routing_log SET created_at = ? WHERE request_id = ?",
+                (old_ts, request_id),
+            )
+            updated = cur.rowcount
+            await conn.commit()
+            if updated > 0:
+                break
+            await asyncio.sleep(0.05)
         await conn.commit()
+    assert updated > 0
     r = await feedback_client.post(
         "/feedback",
         json={"request_id": request_id, "agent_id": "coder", "outcome": "success"},
