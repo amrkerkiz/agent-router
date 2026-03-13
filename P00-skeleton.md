@@ -593,5 +593,4 @@ git commit -m "feat: initialise project skeleton with tooling and empty structur
 ---
 
 ## Next
-Land P00 on the shared base branch, then continue the shared base stream with
-**P01-schemas.md**.
+Open **P01-schemas.md** and begin immediately.

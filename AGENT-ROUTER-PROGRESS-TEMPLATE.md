@@ -2,8 +2,6 @@
 
 Active Phase: P00 - Project Skeleton (Pre-flight + Scaffold)
 Last Commit: _none yet_
-Active Stream: shared-base
-Branch: _fill in current branch name_
 
 ## Checklist
 

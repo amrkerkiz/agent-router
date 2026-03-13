@@ -274,4 +274,4 @@ git commit -m "feat: add Pydantic schemas and validated Settings"
 
 ## Next
 
-Continue the shared base stream with `P02-database.md`.
+Open `P02-database.md` and begin immediately.

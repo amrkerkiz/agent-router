@@ -146,4 +146,4 @@ git commit -m "feat: add SemanticScorer with cosine similarity and anchor embedd
 - All scores lie in `[0.0, 1.0]`.
 
 ## Next
-In Stream 2, continue with **P08-bandit.md**.
+Open **P07-crud.md** and begin immediately.

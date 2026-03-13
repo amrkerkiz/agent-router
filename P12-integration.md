@@ -193,4 +193,4 @@ git commit -m "test: add learning loop integration test (AC3, AC4, AC8)"
 - AC8: confidence scores within 0.15 after DB reload.
 
 ## Next
-In Stream 3, continue with `P13-acceptance.md`.
+Open P13-acceptance.md and begin immediately.

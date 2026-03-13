@@ -190,4 +190,4 @@ git commit -m "feat: add embedding layer with mock and fastembed backends plus c
 - `mypy --strict` exits 0.
 
 ## Next
-In Stream 2, continue with **P06-semantic.md**.
+Open **P05-rules.md** and begin immediately.

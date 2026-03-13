@@ -202,5 +202,5 @@ git commit -m "feat: add rate limiting, graceful shutdown, timeout, and readyz c
 - `mypy --strict` exits 0.
 
 ## Next
-In Stream 3, continue with `P12-integration.md`.
+Open P12-integration.md and begin immediately.
 

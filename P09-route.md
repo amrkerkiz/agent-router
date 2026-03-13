@@ -210,4 +210,4 @@ git commit -m "feat: add Score Combiner and wire full /route endpoint"
 - `dry_run=True` produces no DB rows (verified via aiosqlite).
 
 ## Next
-In Stream 1, continue with `P10-feedback.md`.
+Open P10-feedback.md and begin immediately.

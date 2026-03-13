@@ -215,5 +215,4 @@ git commit -m "feat: add LinUCB bandit with JL projection, NaN guard, and SQLite
 - Serialise round-trip scores match to `abs=1e-5`.
 
 ## Next
-Merge Stream 2 into the integration branch. Once Stream 3 is also merged there,
-start Stream 1 with **P09-route.md**.
+Open **P09-route.md** and begin immediately.
