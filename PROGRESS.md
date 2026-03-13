@@ -1,7 +1,7 @@
 # Agent Router Progress
 
-Active Phase: P04 - Embedding Layer
-Last Commit: feat: add FastAPI skeleton with all endpoints stubbed and Prometheus metrics
+Active Phase: P05 - Rule Engine
+Last Commit: feat: add embedding layer with mock and fastembed backends plus cashews LRU cache
 Active Stream: shared-base
 Branch: shared-base
 
@@ -11,7 +11,7 @@ Branch: shared-base
 - [x] P01 - Pydantic Schemas + Configuration
 - [x] P02 - SQLite Database Layer + Alembic Migration
 - [x] P03 - FastAPI Skeleton + Prometheus Metrics
-- [ ] P04 - Embedding Layer
+- [x] P04 - Embedding Layer
 - [ ] P05 - Rule Engine
 - [ ] P06 - Semantic Scorer
 - [ ] P07 - Agent + Rule CRUD
