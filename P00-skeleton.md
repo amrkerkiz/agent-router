@@ -17,14 +17,14 @@ Open `PROGRESS.md` at the top and continue from the first unchecked item. If `PR
 
 ## Todos
 - [ ] Delete `app_server/`, `api-spec.yaml`, `requirements.txt` if present
-- [ ] Create or rewrite `pyproject.toml` (all deps, tool config, Walmart uv index)
+- [ ] Create or rewrite `pyproject.toml` (all deps, tool config, portable package index defaults)
 - [ ] Update `.gitignore` (add `models/**`, `.env`, `.mypy_cache/`, db files)
 - [ ] Update `.pre-commit-config.yaml` (fix all `app_server/` refs, swap pyright → mypy)
 - [ ] Create or update `Dockerfile` (Python 3.12, uv, `/data` volume, fix coverage target)
-- [ ] Create or update `kitt.yml` (probes `/health` → `/healthz` + `/readyz`, memory/cpu, entrypoint)
-- [ ] Create or update `sr.yaml` (replace file/products URIs with agent-router API paths)
+- [ ] Create or update `deploy/deployment.yaml` (probes `/health` → `/healthz` + `/readyz`, memory/cpu, entrypoint)
+- [ ] Create or update `deploy/ingress-routes.yaml` (publish the agent-router API paths)
 - [ ] Create or replace `sonar-project.properties` (correct source paths and Python version)
-- [ ] Create or update `ccm/NON-PROD-1.0-ccm.yml` (replace `defaultFileStorage` config)
+- [ ] Create or update `config/runtime-config.example.yaml` (document runtime overrides for deployment)
 - [ ] Scaffold `agent_router/` package and all directory structure
 - [ ] Write `agent_router/main.py`, `agent_router/__init__.py`, `conftest.py`, `.env.example`
 - [ ] `uv sync` (generates `uv.lock`), `uv run pre-commit install`
@@ -35,8 +35,8 @@ Open `PROGRESS.md` at the top and continue from the first unchecked item. If `PR
 
 ## What you are building
 A clean, runnable scaffold with no business logic - only correct structure, verified tooling, and aligned infrastructure. The Flask starter kit is gone.
-**Key architectural decision (record in PROGRESS.md):** `Settings.port` remains **3721** for local/default execution. WCNP (`kitt.yml`, `sr.yaml`, Istio) deploys on **8080** via environment override.
-The docs should consistently treat **3721** as the local/default port and **8080** as the deployment/WCNP port.
+**Key architectural decision (record in PROGRESS.md):** `Settings.port` remains **3721** for local/default execution. Generic deployment manifests expose the service on **8080** via environment override.
+The docs should consistently treat **3721** as the local/default port and **8080** as the container/deployment port.
 
 ## Steps
 
@@ -93,10 +93,6 @@ dev = [
     "vulture>=2.11",
 ]
 
-
-[tool.uv]
-index-url = "https://pypi.ci.artifacts.walmart.com/artifactory/api/pypi/external-pypi/simple"
-allow-insecure-host = ["pypi.ci.artifacts.walmart.com"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -201,10 +197,8 @@ Apply these targeted replacements.
 **b)** Insert uv installation and `/data` creation **before** `USER 10000`.
 Find the line `USER 10000` and insert above it:
 ```dockerfile
-# Install uv via pip pointed explicitly at the Walmart PyPI mirror.
-ARG PIP_INDEX_URL=https://pypi.ci.artifacts.walmart.com/artifactory/api/pypi/external-pypi/simple
-ARG PIP_TRUSTED_HOST=pypi.ci.artifacts.walmart.com
-RUN python -m pip install --index-url ${PIP_INDEX_URL} --trusted-host ${PIP_TRUSTED_HOST} uv
+# Install uv from the default package index.
+RUN python -m pip install --no-cache-dir uv
 # Create SQLite data volume mount point with correct ownership.
 RUN mkdir -p /data && chown 10000:10001 /data
 ```
@@ -213,7 +207,6 @@ RUN mkdir -p /data && chown 10000:10001 /data
 ```dockerfile
 COPY . /opt/app
 WORKDIR /opt/app
-# pyproject.toml [tool.uv] configures the Walmart PyPI mirror.
 RUN uv sync --frozen --no-dev
 ```
 
@@ -237,8 +230,8 @@ VOLUME ["/data"]
 ENV DB_PATH=/data/agent-router.db
 ```
 
-### Step 5 - Create or update `kitt.yml`
-**a)** `pythonEntryPointFile: app_server` → `pythonEntryPointFile: agent_router`
+### Step 5 - Create or update `deploy/deployment.yaml`
+Create a generic deployment manifest for the service:
 
 **b)** Bump resource limits (fastembed loads 67MB ONNX model; 128Mi OOMKills):
 ```yaml
@@ -269,36 +262,159 @@ readinessProbe:
   wait: 15
 ```
 
-**d)** After `apmId: "0000"` add an inline comment:
 ```yaml
-apmId: "0000"  # TODO: replace with real APM ID before first WCNP deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-router
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent-router
+  template:
+    metadata:
+      labels:
+        app: agent-router
+    spec:
+      containers:
+        - name: agent-router
+          image: agent-router:latest
+          # Set additional environment variables directly here, or load them
+          # from a ConfigMap generated from config/runtime-config.example.yaml.
+          ports:
+            - containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: DB_PATH
+              value: /data/agent-router.db
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 20
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            initialDelaySeconds: 15
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: agent-router-data
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: agent-router-data
+spec:
+  # Set storageClassName to a class available in your cluster.
+  # Omitting it uses the cluster default, which may not exist everywhere.
+  # storageClassName: standard
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-router
+spec:
+  selector:
+    app: agent-router
+  ports:
+    - port: 8080
+      targetPort: 8080
 ```
 
-### Step 6 - Create or update `sr.yaml`
+### Step 6 - Create or update `deploy/ingress-routes.yaml`
 
-Replace the entire `passthroughURIs:` list (from the first `- uri: "/ui/*` through the last entry before `# Uncomment below section`) with:
+Create a generic ingress manifest that publishes the API paths:
 ```yaml
-passthroughURIs:
-  - uri: "/route"
-    methods: [POST]
-  - uri: "/feedback"
-    methods: [POST]
-  - uri: "/agents"
-    methods: [GET]
-  - uri: "/agents/.*"
-    methods: [GET, PUT, DELETE]
-  - uri: "/agents/rules"
-    methods: [GET, PUT]
-  - uri: "/healthz"
-    methods: [GET]
-  - uri: "/readyz"
-    methods: [GET]
-  - uri: "/metrics"
-    methods: [GET]
-  - uri: "/docs"
-    methods: [GET]
-  - uri: "/openapi.json"
-    methods: [GET]
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: agent-router
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - agent-router.example.com
+      secretName: agent-router-tls
+  rules:
+    - host: agent-router.example.com
+      http:
+        paths:
+          - path: /route
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080
+          - path: /feedback
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080
+          - path: /agents
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080
+          - path: /healthz
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080
+          - path: /readyz
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080
+          # /metrics is intentionally excluded from the external Ingress.
+          # Scrape it through an internal service or a ServiceMonitor.
+          - path: /docs
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080
+          - path: /openapi.json
+            pathType: Exact
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080
 ```
 
 ### Step 7 - Replace `sonar-project.properties`
@@ -314,31 +430,20 @@ sonar.python.version=3.12
 sonar.python.coverage.reportPaths=coverage.xml
 ```
 
-### Step 8 - Create or update `ccm/NON-PROD-1.0-ccm.yml`
-
-**a)** Under `configDefinitions.application.properties`, replace the `defaultFileStorage:` property block with:
+### Step 8 - Create or update `config/runtime-config.example.yaml`
 
 ```yaml
-embedProvider:
-  description: "Embedding backend: onnx_local (production) or mock (testing)"
-  type: "STRING"
-  kind: "SINGLE"
-  defaultValue: "onnx_local"
-embedModelPath:
-  description: "Path to ONNX model directory (bge-small-en-v1.5)"
-  type: "STRING"
-  kind: "SINGLE"
-  defaultValue: "/opt/app/models/bge-small-en-v1.5"
-banditAlpha:
-  description: "LinUCB exploration coefficient (0.0=greedy, higher=explore)"
-  type: "STRING"
-  kind: "SINGLE"
-  defaultValue: "0.2"
-```
-
-**b)** Under `configOverrides.application`, replace `defaultFileStorage: "/opt/app/files"` with:
-```yaml
-embedProvider: "onnx_local"
+# Deployment overrides. Local development uses PORT=3721 from .env.example;
+# container deployments typically expose the app on port 8080 instead.
+# This file is a reference example only. Copy these keys into your ConfigMap,
+# secret manager, or CI/CD environment variables; it is not auto-loaded.
+PORT: "8080"
+DB_PATH: "/data/agent-router.db"
+EMBED_PROVIDER: "mock"
+BANDIT_ALPHA: "0.2"
+# To use local ONNX embeddings instead of the mock provider:
+# EMBED_PROVIDER: "onnx_local"
+# EMBED_MODEL_PATH: "/opt/app/models/bge-small-en-v1.5"
 ```
 
 ### Step 9 - Scaffold directory tree
@@ -436,11 +541,12 @@ PORT=3721
 EMBED_PROVIDER=mock
 DB_PATH=./data/agent-router.db
 EMBED_MODEL_PATH=./models/bge-small-en-v1.5
+BANDIT_ALPHA=0.2
 ```
 
 ### Step 14 - Install and validate
 ```bash
-uv sync                         # reads [tool.uv] index; generates uv.lock
+uv sync                         # resolves from the default package index; generates uv.lock
 uv run pre-commit install       # installs git hook
 uv run ruff check .
 uv run ruff format --check .
@@ -460,12 +566,12 @@ Copy `AGENT-ROUTER-PROGRESS-TEMPLATE.md` → `PROGRESS.md`, then edit:
 1. "Active Phase" → `P01 - Pydantic Schemas + Configuration`
 2. Check `[x]` P00 - Project Skeleton
 3. Update "Last Commit" message
-4. Confirm the "Project Constants" table reflects the split between local/default values and deployment overrides.
+4. Confirm the "Project Constants" table reflects the split between local/default values and container deployment overrides.
 5. "Key Decisions & Deviations" - replace `_none yet_` with:
-   - P00: Local/default port remains 3721 via `Settings.port`; WCNP/kitt.yml/sr.yaml deploy on 8080 via `PORT=8080`.
+   - P00: Local/default port remains 3721 via `Settings.port`; generic deployment manifests expose port 8080 via `PORT=8080`.
    - P00: Deleted Flask/Connexion starter kit artifacts if present: app_server/, api-spec.yaml, requirements.txt. Repo was initialised from gpt-python-restservice-20.
    - P00: Replaced pyright/basedpyright pre-commit hook with mypy --strict. basedpyright was absent from dev deps and caused hook failures on every commit.
-   - P00: uv index configured in [tool.uv] pointing at Walmart external-pypi mirror. uv.lock committed for reproducible CI/Docker builds.
+   - P00: Dependency installs use the default public package index, with optional mirror/proxy overrides documented for constrained environments. uv.lock committed for reproducible CI/Docker builds.
 
 ### Step 16 - Commit
 ```bash
@@ -480,7 +586,7 @@ git commit -m "feat: initialise project skeleton with tooling and empty structur
 - `uv run ruff check .` exits 0.
 - `uv run mypy agent_router/ --strict` exits 0.
 - `uv run pytest` → 0 tests collected, exits 0.
-- `PROGRESS.md` exists with `Active Phase: P01` and the local-vs-deployment port split recorded.
+- `PROGRESS.md` exists with `Active Phase: P01` and the local-vs-container-deployment port split recorded.
 - `uv.lock` exists and is included in the git commit.
 - `git log --oneline` shows exactly 2 commits.
 

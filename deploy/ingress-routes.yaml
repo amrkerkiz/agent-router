@@ -1,0 +1,65 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: agent-router
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - agent-router.example.com
+      secretName: agent-router-tls
+  rules:
+    - host: agent-router.example.com
+      http:
+        paths:
+          - path: /route
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080
+          - path: /feedback
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080
+          - path: /agents
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080
+          - path: /healthz
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080
+          - path: /readyz
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080
+          # /metrics is intentionally excluded from the external Ingress.
+          # Scrape it through an internal service or a ServiceMonitor.
+          - path: /docs
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080
+          - path: /openapi.json
+            pathType: Exact
+            backend:
+              service:
+                name: agent-router
+                port:
+                  number: 8080

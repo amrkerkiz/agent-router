@@ -5,17 +5,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN groupadd --gid 10001 app && useradd --uid 10000 --gid 10001 --create-home app
 
-# Install uv via pip pointed explicitly at the Walmart PyPI mirror.
-ARG PIP_INDEX_URL=https://pypi.ci.artifacts.walmart.com/artifactory/api/pypi/external-pypi/simple
-ARG PIP_TRUSTED_HOST=pypi.ci.artifacts.walmart.com
-RUN python -m pip install --index-url ${PIP_INDEX_URL} --trusted-host ${PIP_TRUSTED_HOST} uv
+# Install uv from the default package index.
+RUN python -m pip install --no-cache-dir uv
 # Create SQLite data volume mount point with correct ownership.
 RUN mkdir -p /data && chown 10000:10001 /data
 
 USER 10000
 COPY . /opt/app
 WORKDIR /opt/app
-# pyproject.toml [tool.uv] configures the Walmart PyPI mirror.
 RUN uv sync --frozen --no-dev
 
 FROM build AS test

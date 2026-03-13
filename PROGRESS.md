@@ -29,7 +29,7 @@ Branch: shared-base
 | Key | Value |
 | --- | --- |
 | Local/default port (`Settings.port`) | 3721 |
-| Deployment/WCNP port | 8080 |
+| Container/deployment port | 8080 |
 | Default embed provider (`Settings`) | mock |
 | Deployment embed provider | onnx_local |
 | Default DB path (`Settings.db_path`) | `./data/agent-router.db` |
@@ -37,11 +37,11 @@ Branch: shared-base
 
 ## Key Decisions & Deviations
 
-- P00: Local/default port remains 3721 via `Settings.port`; WCNP/kitt.yml/sr.yaml deploy on 8080 via `PORT=8080`.
+- P00: Local/default port remains 3721 via `Settings.port`; generic deployment manifests override to port 8080 via `PORT=8080`.
 - P00: Deleted Flask/Connexion starter kit artifacts if present: `app_server/`, `api-spec.yaml`, `requirements.txt`. Repo was initialised from `gpt-python-restservice-20`.
 - P00: Replaced pyright/basedpyright pre-commit hook with `mypy --strict`. basedpyright was absent from dev deps and caused hook failures on every commit.
-- P00: `uv` index is configured in `[tool.uv]` for the Walmart mirror and `uv.lock` is committed for reproducible CI/Docker builds.
-- P00: Local setup required a temporary `UV_INDEX_URL=https://pypi.org/simple` override because the configured Walmart mirror hostname was unreachable from this environment.
+- P00: Dependency installs now use the default public package index and `uv.lock` is committed for reproducible CI/Docker builds.
+- P00: Build and runtime docs now describe optional mirror/proxy overrides generically instead of assuming a vendor-specific network.
 
 ## Notes
 
