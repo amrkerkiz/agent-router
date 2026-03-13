@@ -90,3 +90,27 @@ async def test_given_stale_routing_log_when_feedback_submitted_then_410(
         json={"request_id": request_id, "agent_id": "coder", "outcome": "success"},
     )
     assert r.status_code == 410
+
+
+async def test_given_quality_score_when_feedback_submitted_then_persisted(
+    feedback_client: AsyncClient, tmp_db_path: Path
+) -> None:
+    route_r = await feedback_client.post("/route", json={"task": "quality feedback"})
+    request_id = route_r.json()["request_id"]
+    r = await feedback_client.post(
+        "/feedback",
+        json={
+            "request_id": request_id,
+            "agent_id": "coder",
+            "outcome": "success",
+            "quality_score": 0.8,
+        },
+    )
+    assert r.status_code == 200
+
+    async with aiosqlite.connect(tmp_db_path) as conn:
+        rows = await conn.execute_fetchall(
+            "SELECT quality_score FROM feedback WHERE request_id = ?",
+            (request_id,),
+        )
+    assert rows[0][0] == 0.8
