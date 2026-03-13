@@ -72,12 +72,18 @@ Compose now starts:
 
 Prometheus mounts [./deploy/prometheus.yml](./deploy/prometheus.yml) and stores its data in a named volume.
 
+The Compose service also now:
+
+- waits for `agent-router` to become healthy before Prometheus starts
+- retains Prometheus data for `15d`
+- binds Prometheus to `127.0.0.1:9090` so it is reachable through SSH tunneling but not exposed to the whole network by default
+
 ## [./Makefile](./Makefile)
 
 New targets:
 
 ```makefile
-prometheus-up
+monitoring-up
 load-test
 load-test-ui
 ```
@@ -92,6 +98,12 @@ This is the most convenient setup for a Mac mini you SSH into.
 
 ```bash
 docker compose -f deploy/docker-compose.yml up -d --build
+```
+
+Or with the Makefile shortcut:
+
+```bash
+make monitoring-up
 ```
 
 ### Verify it

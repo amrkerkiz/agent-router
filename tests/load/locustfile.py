@@ -16,22 +16,32 @@ ROUTE_TASKS = [
     "analyze the conversion rate drop",
 ]
 OUTCOMES = ["success", "failure", "escalated", "skipped"]
+AGENT_PAYLOAD = {
+    "name": "Coder",
+    "description": "Writes and reviews code",
+    "tags": ["code", "review"],
+    "anchor_phrases": ["write code", "review code", "implement feature"],
+}
+
+
+def seed_agent(user: HttpUser) -> None:
+    with user.client.put(
+        "/agents/coder",
+        json=AGENT_PAYLOAD,
+        name="/agents/{agent_id}",
+        catch_response=True,
+    ) as response:
+        if response.status_code in (200, 201):
+            response.success()
+            return
+        response.failure(f"agent seed failed: {response.status_code}")
 
 
 class CatalogUser(HttpUser):
     wait_time = between(0.05, 0.2)
 
     def on_start(self) -> None:
-        self.client.put(
-            "/agents/coder",
-            json={
-                "name": "Coder",
-                "description": "Writes and reviews code",
-                "tags": ["code", "review"],
-                "anchor_phrases": ["write code", "review code", "implement feature"],
-            },
-            name="/agents/{agent_id}",
-        )
+        seed_agent(self)
 
     @task(5)
     def health(self) -> None:
@@ -59,16 +69,7 @@ class RoutingUser(HttpUser):
 
     def on_start(self) -> None:
         self.request_ids: deque[str] = deque(maxlen=20)
-        self.client.put(
-            "/agents/coder",
-            json={
-                "name": "Coder",
-                "description": "Writes and reviews code",
-                "tags": ["code", "review"],
-                "anchor_phrases": ["write code", "review code", "implement feature"],
-            },
-            name="/agents/{agent_id}",
-        )
+        seed_agent(self)
 
     @task(4)
     def route(self) -> None:
