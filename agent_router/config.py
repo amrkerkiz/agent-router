@@ -78,6 +78,15 @@ class Settings(BaseSettings):
         return self
 
     @property
+    def resolved_embed_provider(self) -> str:
+        """Return the effective embed provider for the current settings."""
+        if "embed_provider" in self.model_fields_set:
+            return self.embed_provider
+        if self.embed_model_path.exists():
+            return "onnx_local"
+        return self.embed_provider
+
+    @property
     def resolved_database_url(self) -> str:
         """Return the configured database URL, defaulting to the local SQLite database."""
         if self.database_url is not None:

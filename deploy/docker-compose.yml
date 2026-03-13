@@ -15,7 +15,8 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://agent_router:agent_router@postgres:5432/agent_router
       REDIS_URL: redis://redis:6379/0
-      EMBED_PROVIDER: mock
+      EMBED_PROVIDER: onnx_local
+      EMBED_MODEL_PATH: /app/models/bge-small-en-v1.5
       LOG_LEVEL: info
       LOG_FORMAT: json
     healthcheck:

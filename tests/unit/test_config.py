@@ -43,6 +43,20 @@ def test_given_env_var_override_when_building_settings_then_reads_env(
     assert settings.port == 9000
 
 
+def test_given_default_settings_when_model_present_then_provider_resolves_to_onnx(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("EMBED_PROVIDER", raising=False)
+    settings = Settings()
+    expected = "onnx_local" if settings.embed_model_path.exists() else "mock"
+    assert settings.resolved_embed_provider == expected
+
+
+def test_given_explicit_mock_provider_when_model_present_then_provider_stays_mock() -> None:
+    settings = Settings(embed_provider="mock", embed_model_path=Path("models/bge-small-en-v1.5"))
+    assert settings.resolved_embed_provider == "mock"
+
+
 def test_given_database_url_when_building_settings_then_property_uses_it() -> None:
     settings = Settings(
         embed_provider="mock",
