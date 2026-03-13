@@ -21,6 +21,7 @@ from agent_router.bandit import LinUCBBandit
 from agent_router.config import Settings, get_settings
 from agent_router.db import get_db_conn, run_migrations
 from agent_router.embed import build_embedder
+from agent_router.feedback import feedback_processor_loop
 from agent_router.router import RoutingEngine
 from agent_router.schemas import (
     AgentUpsert,
@@ -65,10 +66,22 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await scorer.load_anchors(agents_data)
     app.state.scorer = scorer
     app.state.bandit = bandit
+    app.state.embedder = embedder
     app.state.routing_engine = RoutingEngine(embedder, scorer, bandit, settings)
     app.state.ready = True
-    yield
-    app.state.ready = False
+    loop_task = asyncio.create_task(
+        feedback_processor_loop(
+            db_factory=lambda: get_db_conn(settings.db_path),
+            bandit=bandit,
+            embedder=embedder,
+            settings=settings,
+        )
+    )
+    try:
+        yield
+    finally:
+        loop_task.cancel()
+        app.state.ready = False
 
 
 def create_app() -> FastAPI:
@@ -133,11 +146,48 @@ def create_app() -> FastAPI:
             return await engine.route(payload, conn)
 
     @app.post("/feedback", response_model=FeedbackAck)
-    async def submit_feedback(payload: FeedbackRequest) -> FeedbackAck:
-        """Accept feedback payloads until async processing is implemented."""
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail=f"Feedback handling not implemented for request {payload.request_id}.",
+    async def submit_feedback(payload: FeedbackRequest, request: Request) -> FeedbackAck:
+        """Accept feedback, validate staleness, and queue for bandit update."""
+        settings: Settings = request.app.state.settings
+        async with get_db_conn(settings.db_path) as conn:
+            log_rows = await conn.execute_fetchall(
+                "SELECT created_at FROM routing_log WHERE request_id = ?",
+                (payload.request_id,),
+            )
+            log_list = list(log_rows)
+            if not log_list:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"No routing log found for request_id {payload.request_id!r}.",
+                )
+            created_at_str: str = log_list[0][0]
+            created_at = datetime.fromisoformat(created_at_str)
+            age_secs = (datetime.now(UTC) - created_at).total_seconds()
+            if age_secs > settings.feedback_staleness_secs:
+                raise HTTPException(
+                    status_code=status.HTTP_410_GONE,
+                    detail="Routing log entry is too old to accept feedback.",
+                )
+            cur = await conn.execute(
+                """INSERT OR IGNORE INTO feedback
+                   (id, request_id, agent_id, outcome, reward, latency_ms, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    str(uuid4()),
+                    payload.request_id,
+                    payload.agent_id,
+                    str(payload.outcome),
+                    0.0,
+                    payload.latency_ms,
+                    datetime.now(UTC).isoformat(),
+                ),
+            )
+            queued = cur.rowcount > 0
+            await conn.commit()
+        return FeedbackAck(
+            accepted=True,
+            queued_for_processing=queued,
+            request_id=payload.request_id,
         )
 
     @app.get("/agents")

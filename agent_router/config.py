@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     request_timeout_secs: float = 5.0
     route_cache_ttl_s: int = 3600
     log_level: str = "info"
+    reward_base_success: float = 1.0
+    reward_base_failure: float = -1.0
+    reward_clip_min: float = -2.0
+    reward_clip_max: float = 2.0
+    bandit_update_interval_s: float = 5.0
+    bandit_update_batch_size: int = 50
 
     @model_validator(mode="after")
     def validate_route_alpha_weights(self) -> Settings:

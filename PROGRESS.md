@@ -1,7 +1,7 @@
 # Agent Router Progress
 
-Active Phase: P10 - Feedback Processing
-Last Commit: feat: add Score Combiner and wire full /route endpoint
+Active Phase: P11 - Hardening
+Last Commit: feat: add feedback endpoint and async bandit update loop
 Active Stream: shared-base
 Branch: shared-base
 
@@ -17,7 +17,7 @@ Branch: shared-base
 - [x] P07 - Agent + Rule CRUD
 - [x] P08 - LinUCB Bandit
 - [x] P09 - Route Pipeline
-- [ ] P10 - Feedback Processing
+- [x] P10 - Feedback Processing
 - [ ] P11 - Hardening
 - [ ] P12 - Learning Loop Integration Test
 - [ ] P13 - Acceptance Test Suite

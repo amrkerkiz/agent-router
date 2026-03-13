@@ -139,5 +139,6 @@ class RuleUpsert(BaseModel):
 class FeedbackAck(BaseModel):
     """Acknowledgement returned when feedback is accepted."""
 
-    status: str = "accepted"
+    accepted: bool = True
+    queued_for_processing: bool = True
     request_id: str

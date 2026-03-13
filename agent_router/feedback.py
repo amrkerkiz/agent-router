@@ -1,1 +1,120 @@
 """Feedback processing for Agent Router."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+from datetime import UTC, datetime
+
+import aiosqlite
+
+from agent_router import metrics
+from agent_router.bandit import LinUCBBandit
+from agent_router.config import Settings
+from agent_router.embed import EmbedderBase
+from agent_router.schemas import OutcomeEnum
+
+_logger = logging.getLogger(__name__)
+
+_LATENCY_THRESHOLD_MS = 1000.0  # below this: bonus; above: small penalty
+
+
+def compute_reward(
+    outcome: OutcomeEnum,
+    latency_ms: float | None,
+    quality_score: float | None,
+    settings: Settings,
+) -> float:
+    """Compute reward = base + latency_bonus + quality_bonus, clipped to [clip_min, clip_max].
+
+    - quality_score outside [0.0, 1.0] is treated as absent.
+    - latency_bonus = 0.0 when latency_ms is None.
+    """
+    if outcome == OutcomeEnum.success:
+        base = settings.reward_base_success
+    elif outcome == OutcomeEnum.failure:
+        base = settings.reward_base_failure
+    elif outcome == OutcomeEnum.escalated:
+        base = settings.reward_base_failure * 0.5
+    else:  # skipped
+        base = 0.0
+
+    latency_bonus = 0.0
+    if latency_ms is not None:
+        # Fast responses get a bonus proportional to how much faster than threshold.
+        # Slow responses get a small penalty.
+        if latency_ms < _LATENCY_THRESHOLD_MS:
+            latency_bonus = 0.1 * (1.0 - latency_ms / _LATENCY_THRESHOLD_MS)
+        else:
+            latency_bonus = -0.05
+
+    quality_bonus = 0.0
+    if quality_score is not None and 0.0 <= quality_score <= 1.0:
+        quality_bonus = 0.1 * quality_score
+
+    raw = base + latency_bonus + quality_bonus
+    return float(max(settings.reward_clip_min, min(settings.reward_clip_max, raw)))
+
+
+async def feedback_processor_loop(
+    db_factory: Callable[[], AbstractAsyncContextManager[aiosqlite.Connection]],
+    bandit: LinUCBBandit,
+    embedder: EmbedderBase,
+    settings: Settings,
+) -> None:
+    """Drain unprocessed feedback rows and update bandit weights.
+
+    Wake every bandit_update_interval_s seconds.
+    Query up to bandit_update_batch_size unprocessed rows joined to routing_log.
+    All updates and state persistence happen in one transaction per batch.
+    """
+    while True:
+        try:
+            await asyncio.sleep(settings.bandit_update_interval_s)
+            async with db_factory() as conn:
+                rows = await conn.execute_fetchall(
+                    """SELECT f.id, f.agent_id, f.outcome, f.latency_ms, rl.task
+                       FROM feedback f
+                       JOIN routing_log rl ON rl.request_id = f.request_id
+                       WHERE f.processed_at IS NULL
+                       LIMIT ?""",
+                    (settings.bandit_update_batch_size,),
+                )
+                if not rows:
+                    continue
+
+                processed_ids: list[str] = []
+                for row in rows:
+                    feedback_id: str = row[0]
+                    agent_id: str = row[1]
+                    outcome = OutcomeEnum(row[2])
+                    latency_ms: float | None = row[3]
+                    task: str = row[4]
+                    reward = compute_reward(outcome, latency_ms, None, settings)
+                    task_vec = await embedder.embed(task)
+                    bandit.update(agent_id, task_vec, reward)
+                    await bandit.persist_to_db(conn, agent_id)
+                    processed_ids.append(feedback_id)
+
+                now = datetime.now(UTC).isoformat()
+                for feedback_id in processed_ids:
+                    await conn.execute(
+                        "UPDATE feedback SET processed_at = ? WHERE id = ?",
+                        (now, feedback_id),
+                    )
+                await conn.commit()
+
+                pending_rows = list(
+                    await conn.execute_fetchall(
+                        "SELECT COUNT(*) FROM feedback WHERE processed_at IS NULL"
+                    )
+                )
+                if pending_rows:
+                    metrics.feedback_queue_depth.set(float(pending_rows[0][0]))
+
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            _logger.exception("Error in feedback processor loop")
