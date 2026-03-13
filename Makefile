@@ -1,4 +1,4 @@
-.PHONY: test lint typecheck docker-build download-model
+.PHONY: test lint typecheck docker-build download-model load-test load-test-ui prometheus-up
 
 test:
 	uv run pytest tests/ -v --timeout=60
@@ -17,3 +17,14 @@ download-model:
 	uv run python -c "\
 	import huggingface_hub; huggingface_hub.snapshot_download(\
 	repo_id='BAAI/bge-small-en-v1.5', local_dir='models/bge-small-en-v1.5')"
+
+prometheus-up:
+	docker compose -f deploy/docker-compose.yml up -d prometheus
+
+load-test:
+	uv run --group load locust -f tests/load/locustfile.py \
+		--headless -u 50 -r 5 -t 60s \
+		--html=load_report.html --host=http://localhost:3721
+
+load-test-ui:
+	uv run --group load locust -f tests/load/locustfile.py --host=http://localhost:3721
