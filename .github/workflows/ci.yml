@@ -1,0 +1,61 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-type-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy agent_router/ --strict
+
+  unit-tests:
+    runs-on: ubuntu-latest
+    needs: lint-and-type-check
+    env:
+      EMBED_PROVIDER: mock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync
+      - run: uv run pytest tests/unit/ -v --tb=short
+
+  integration-tests:
+    runs-on: ubuntu-latest
+    needs: unit-tests
+    env:
+      EMBED_PROVIDER: mock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync
+      - run: uv run pytest tests/integration/ -v --tb=short --timeout=60
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: integration-tests
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -f deploy/Dockerfile -t agent-router:ci .
+      - name: Smoke test
+        run: |
+          docker run -d --name ar-test \
+            -e EMBED_PROVIDER=mock \
+            -p 3721:3721 \
+            agent-router:ci
+          for i in $(seq 1 20); do
+            if curl -fsS http://localhost:3721/healthz; then
+              break
+            fi
+            sleep 2
+          done
+          curl -f http://localhost:3721/healthz
+          docker stop ar-test

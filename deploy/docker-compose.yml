@@ -1,0 +1,25 @@
+services:
+  agent-router:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      - "3721:3721"
+    volumes:
+      - ../data:/data
+      - ../models:/app/models:ro
+    environment:
+      EMBED_PROVIDER: mock
+      LOG_LEVEL: info
+      LOG_FORMAT: json
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request; urllib.request.urlopen('http://localhost:3721/healthz')"
+      interval: 10s
+      timeout: 2s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped

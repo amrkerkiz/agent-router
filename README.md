@@ -1,23 +1,117 @@
-# agent-router
+# Agent Router
 
-This repository currently contains the **phase-by-phase build plan** for the Agent Router service.
+A FastAPI microservice that routes tasks to the best-matching AI agent using semantic similarity and contextual bandits. It combines embedding-based scoring, rule evaluation, and online learning from feedback to continuously improve routing decisions — no model retraining required.
 
-## Contents
+---
 
-- `START-HERE.md` — entry point for the workflow
-- `P00-skeleton.md` … `P15-eval.md` — ordered implementation phases
-- `AGENT-ROUTER-PROGRESS-TEMPLATE.md` — progress/state template used during execution
+## Quickstart
 
-## Current repo state
+```bash
+docker compose -f deploy/docker-compose.yml up -d
+curl http://localhost:3721/healthz
+# {"status":"alive"}
+```
 
-The repository is currently **documentation-first**. The service code, Docker assets, and infrastructure files described in the phase docs may need to be **created if missing** rather than updated in place.
+---
 
-## Execution notes
+## Register an agent
 
-- Follow the phase docs in order.
-- Unless a phase explicitly says otherwise, shell snippets are shown in **bash-style syntax**. On Windows/PowerShell, use the equivalent commands or run them in a POSIX-compatible shell.
-- The eval harness described in `P15` lives under `./eval/` so it can be committed with the rest of the work while remaining isolated from the main service package.
+```bash
+curl -X PUT http://localhost:3721/agents/code-reviewer \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Code Reviewer",
+    "description": "Reviews pull requests and suggests improvements",
+    "tags": ["code", "review"],
+    "anchor_phrases": ["code review", "pull request", "review my code"]
+  }'
+```
 
-## Start
+---
 
-Open [./START-HERE.md](./START-HERE.md).
+## Make a routing decision
+
+```bash
+curl -X POST http://localhost:3721/route \
+  -H "Content-Type: application/json" \
+  -d '{"task": "Can you review my pull request for the auth module?"}'
+# {"request_id":"...","routing_strategy":"semantic","primary":{"agent_id":"code-reviewer","confidence":0.87},"alternatives":[...]}
+```
+
+---
+
+## Submit feedback
+
+```bash
+curl -X POST http://localhost:3721/feedback \
+  -H "Content-Type: application/json" \
+  -d '{
+    "request_id": "<request_id from /route response>",
+    "agent_id": "code-reviewer",
+    "outcome": "success",
+    "latency_ms": 320.0
+  }'
+```
+
+Outcomes: `success`, `failure`, `escalated`, `skipped`. The bandit updates its weights in the background.
+
+---
+
+## Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `EMBED_PROVIDER` | `mock` | `mock` (tests) or `onnx_local` (production) |
+| `DB_PATH` | `./data/agent-router.db` | SQLite database path |
+| `PORT` | `3721` | HTTP port |
+| `ROUTE_ALPHA_SEMANTIC` | `0.5` | Weight for semantic score in routing blend |
+| `ROUTE_ALPHA_BANDIT` | `0.5` | Weight for bandit UCB score in routing blend |
+| `BANDIT_ALPHA` | `0.2` | LinUCB exploration coefficient |
+| `RATE_LIMIT_ROUTE_RPS` | `100` | Max requests/second to POST /route |
+| `FEEDBACK_STALENESS_SECS` | `86400` | Reject feedback older than this many seconds |
+| `BANDIT_UPDATE_INTERVAL_S` | `5.0` | Seconds between bandit background update cycles |
+| `ROUTE_CACHE_TTL_S` | `3600` | Route response cache TTL (0 = disabled) |
+
+---
+
+## Development
+
+```bash
+# Install dependencies
+uv sync
+
+# Run tests
+uv run pytest tests/ -v --timeout=60
+
+# Lint and format check
+uv run ruff check . && uv run ruff format --check .
+
+# Type check
+uv run mypy agent_router/ --strict
+
+# Or use make
+make test
+make lint
+make typecheck
+```
+
+---
+
+## Download the ONNX model
+
+Required only when `EMBED_PROVIDER=onnx_local`:
+
+```bash
+make download-model
+```
+
+This downloads `BAAI/bge-small-en-v1.5` (~25 MB) into `./models/bge-small-en-v1.5/`. Set proxy or mirror environment variables before running if your network requires them.
+
+---
+
+## Architecture notes
+
+- **Routing pipeline**: rule check → embed → semantic score → bandit UCB → weighted blend → cache
+- **Learning**: async background loop drains feedback rows every 5 s and updates per-agent LinUCB state
+- **Persistence**: SQLite via aiosqlite + Alembic migrations; bandit state stored as binary blobs
+- **Metrics**: Prometheus counters and histograms at `GET /metrics`
