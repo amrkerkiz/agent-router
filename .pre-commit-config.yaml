@@ -1,0 +1,61 @@
+default_stages: [pre-commit]
+minimum_pre_commit_version: "4.0.0"
+
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff
+        entry: uv run python scripts/run_hook.py ruff
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: pyright
+        name: pyright
+        entry: uv run python scripts/run_hook.py pyright
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: xenon
+        name: xenon
+        entry: uv run python scripts/run_hook.py xenon
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: bandit
+        name: bandit
+        entry: uv run python scripts/run_hook.py bandit
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: interrogate
+        name: interrogate
+        entry: uv run python scripts/run_hook.py interrogate
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: skylos
+        name: skylos
+        entry: uv run python scripts/run_hook.py skylos
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: pytest
+        name: pytest
+        entry: uv run python scripts/run_hook.py pytest
+        language: system
+        pass_filenames: false
+        stages: [pre-push, manual]
+
+      - id: pytest-cov
+        name: pytest-cov
+        entry: uv run python scripts/run_hook.py pytest-cov
+        language: system
+        pass_filenames: false
+        stages: [pre-push, manual]

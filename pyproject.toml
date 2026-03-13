@@ -1,0 +1,47 @@
+[project]
+name = "agent-router"
+version = "0.1.0"
+description = "Repository tooling and quality gates for Agent Router."
+requires-python = ">=3.12"
+
+[dependency-groups]
+dev = [
+    "bandit>=1.7,<2",
+    "interrogate>=1.7,<2",
+    "pre-commit>=4.0,<5",
+    "pyright>=1.1.0",
+    "pytest>=8.0,<9",
+    "pytest-cov>=5.0,<6",
+    "ruff>=0.6,<1",
+    "skylos>=3.5,<4",
+    "xenon>=0.9,<1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = ["--strict-markers"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = [".venv", ".zenflow", "build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+include = ["agent_router", "scripts", "tests"]
+exclude = [".venv", ".zenflow", "build", "dist"]
+
+[tool.bandit]
+exclude_dirs = [".venv", ".zenflow", "tests"]
+
+[tool.interrogate]
+ignore-init-module = true
+ignore-init-method = true
+ignore-magic = true
+fail-under = 80
+verbose = 1
