@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import aiosqlite
@@ -23,34 +25,42 @@ class Rule:
     pattern: str | None = None
     compiled: re.Pattern[str] | None = field(default=None, repr=False)
 
+    def _match_always(self, task: str, context: RouteContext | None) -> bool:  # noqa: ARG002
+        return True
+
+    def _match_keyword(self, task: str, context: RouteContext | None) -> bool:  # noqa: ARG002
+        if self.pattern is None:
+            return False
+        return self.pattern.lower() in task.lower()
+
+    def _match_regex(self, task: str, context: RouteContext | None) -> bool:  # noqa: ARG002
+        if self.compiled is None:
+            return False
+        return bool(self.compiled.search(task))
+
+    def _match_metadata(self, task: str, context: RouteContext | None) -> bool:  # noqa: ARG002
+        if self.pattern is None or context is None or context.metadata is None:
+            return False
+        key, _, value = self.pattern.partition("=")
+        return context.metadata.get(key) == value
+
+    def _match_tag(self, task: str, context: RouteContext | None) -> bool:  # noqa: ARG002
+        if self.pattern is None or context is None:
+            return False
+        rule_tags = frozenset(t.strip() for t in self.pattern.split(","))
+        return bool(rule_tags & frozenset(context.tags))
+
     def matches(self, task: str, context: RouteContext | None) -> bool:
         """Return True if this rule fires for the given task and context."""
-        if self.rule_type == RuleType.always:
-            return True
-
-        if self.rule_type == RuleType.keyword_match:
-            if self.pattern is None:
-                return False
-            return self.pattern.lower() in task.lower()
-
-        if self.rule_type == RuleType.regex_match:
-            if self.compiled is None:
-                return False
-            return bool(self.compiled.search(task))
-
-        if self.rule_type == RuleType.metadata_equals:
-            if self.pattern is None or context is None or context.metadata is None:
-                return False
-            key, _, value = self.pattern.partition("=")
-            return context.metadata.get(key) == value
-
-        if self.rule_type == RuleType.tag_any:
-            if self.pattern is None or context is None:
-                return False
-            rule_tags = frozenset(t.strip() for t in self.pattern.split(","))
-            return bool(rule_tags & frozenset(context.tags))
-
-        return False
+        dispatch: dict[RuleType, Callable[[str, RouteContext | None], bool]] = {
+            RuleType.always: self._match_always,
+            RuleType.keyword_match: self._match_keyword,
+            RuleType.regex_match: self._match_regex,
+            RuleType.metadata_equals: self._match_metadata,
+            RuleType.tag_any: self._match_tag,
+        }
+        handler = dispatch.get(self.rule_type)
+        return handler(task, context) if handler is not None else False
 
 
 class RuleEngine:
@@ -82,28 +92,33 @@ class RuleEngine:
         )
         rules: list[Rule] = []
         for row in rows:
-            rule_id: str = row[0]
-            rule_type = RuleType(row[1])
-            effect = RuleEffect(row[2])
-            agent_ids: list[str] = json.loads(row[3])
-            pattern: str | None = row[4] if row[4] else None
-            priority: int = int(row[5])
-            compiled: re.Pattern[str] | None = None
-            if rule_type == RuleType.regex_match and pattern:
-                try:
-                    compiled = re.compile(pattern, re.IGNORECASE)
-                except re.error:
-                    continue
-            for agent_id in agent_ids:
-                rules.append(
-                    Rule(
-                        id=rule_id,
-                        rule_type=rule_type,
-                        effect=effect,
-                        agent_id=agent_id,
-                        priority=priority,
-                        pattern=pattern,
-                        compiled=compiled,
-                    )
-                )
+            rules.extend(_rules_from_row(row))
         return cls(rules)
+
+
+def _rules_from_row(row: sqlite3.Row) -> list[Rule]:
+    """Parse a DB row into one Rule per agent_id."""
+    rule_id: str = str(row[0])
+    rule_type = RuleType(str(row[1]))
+    effect = RuleEffect(str(row[2]))
+    agent_ids: list[str] = json.loads(str(row[3]))
+    pattern: str | None = str(row[4]) if row[4] else None
+    priority: int = int(str(row[5]))
+    compiled: re.Pattern[str] | None = None
+    if rule_type == RuleType.regex_match and pattern:
+        try:
+            compiled = re.compile(pattern, re.IGNORECASE)
+        except re.error:
+            return []
+    return [
+        Rule(
+            id=rule_id,
+            rule_type=rule_type,
+            effect=effect,
+            agent_id=agent_id,
+            priority=priority,
+            pattern=pattern,
+            compiled=compiled,
+        )
+        for agent_id in agent_ids
+    ]

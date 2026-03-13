@@ -117,9 +117,7 @@ async def test_ac6_dry_run_produces_decision_but_no_db_row(
     tmp_db_path: Path,
 ) -> None:
     """AC6: dry_run=True → valid decision, zero routing_log rows."""
-    r = await ac_client.post(
-        "/route", json={"task": "ac6 dry run", "options": {"dry_run": True}}
-    )
+    r = await ac_client.post("/route", json={"task": "ac6 dry run", "options": {"dry_run": True}})
     assert r.status_code == 200
     assert r.json()["primary"] is not None
     async with (
@@ -186,9 +184,7 @@ async def test_ac14_mock_embedder_handles_500_concurrent_requests(
     ac_client: AsyncClient,
 ) -> None:
     """AC14: Average latency stays under 20ms for 500 concurrent mock-embedder requests."""
-    tasks = [
-        ac_client.post("/route", json={"task": f"concurrent task {i}"}) for i in range(500)
-    ]
+    tasks = [ac_client.post("/route", json={"task": f"concurrent task {i}"}) for i in range(500)]
     start = time.monotonic()
     responses = await asyncio.gather(*tasks, return_exceptions=True)
     elapsed_ms = (time.monotonic() - start) * 1000

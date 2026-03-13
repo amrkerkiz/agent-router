@@ -10,7 +10,7 @@ resolution-markers = [
 [[package]]
 name = "agent-router"
 version = "1.0.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
     { name = "alembic" },

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+import sqlite3
+from collections.abc import Callable, Iterable
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 
@@ -21,6 +22,33 @@ _logger = logging.getLogger(__name__)
 _LATENCY_THRESHOLD_MS = 1000.0  # below this: bonus; above: small penalty
 
 
+def _base_reward(outcome: OutcomeEnum, settings: Settings) -> float:
+    """Return the base reward for a given outcome."""
+    if outcome == OutcomeEnum.success:
+        return settings.reward_base_success
+    if outcome == OutcomeEnum.failure:
+        return settings.reward_base_failure
+    if outcome == OutcomeEnum.escalated:
+        return settings.reward_base_failure * 0.5
+    return 0.0
+
+
+def _latency_bonus(latency_ms: float | None) -> float:
+    """Return a latency-based reward adjustment."""
+    if latency_ms is None:
+        return 0.0
+    if latency_ms < _LATENCY_THRESHOLD_MS:
+        return 0.1 * (1.0 - latency_ms / _LATENCY_THRESHOLD_MS)
+    return -0.05
+
+
+def _quality_bonus(quality_score: float | None) -> float:
+    """Return a quality-based reward adjustment."""
+    if quality_score is not None and 0.0 <= quality_score <= 1.0:
+        return 0.1 * quality_score
+    return 0.0
+
+
 def compute_reward(
     outcome: OutcomeEnum,
     latency_ms: float | None,
@@ -32,30 +60,46 @@ def compute_reward(
     - quality_score outside [0.0, 1.0] is treated as absent.
     - latency_bonus = 0.0 when latency_ms is None.
     """
-    if outcome == OutcomeEnum.success:
-        base = settings.reward_base_success
-    elif outcome == OutcomeEnum.failure:
-        base = settings.reward_base_failure
-    elif outcome == OutcomeEnum.escalated:
-        base = settings.reward_base_failure * 0.5
-    else:  # skipped
-        base = 0.0
-
-    latency_bonus = 0.0
-    if latency_ms is not None:
-        # Fast responses get a bonus proportional to how much faster than threshold.
-        # Slow responses get a small penalty.
-        if latency_ms < _LATENCY_THRESHOLD_MS:
-            latency_bonus = 0.1 * (1.0 - latency_ms / _LATENCY_THRESHOLD_MS)
-        else:
-            latency_bonus = -0.05
-
-    quality_bonus = 0.0
-    if quality_score is not None and 0.0 <= quality_score <= 1.0:
-        quality_bonus = 0.1 * quality_score
-
-    raw = base + latency_bonus + quality_bonus
+    raw = (
+        _base_reward(outcome, settings) + _latency_bonus(latency_ms) + _quality_bonus(quality_score)
+    )
     return float(max(settings.reward_clip_min, min(settings.reward_clip_max, raw)))
+
+
+async def _process_feedback_batch(
+    conn: aiosqlite.Connection,
+    rows: Iterable[sqlite3.Row],
+    bandit: LinUCBBandit,
+    embedder: EmbedderBase,
+    settings: Settings,
+) -> None:
+    """Update bandit weights for a batch of feedback rows and mark them processed."""
+    processed_ids: list[str] = []
+    for row in rows:
+        feedback_id: str = row[0]
+        agent_id: str = row[1]
+        outcome = OutcomeEnum(row[2])
+        latency_ms: float | None = row[3]
+        task: str = row[4]
+        reward = compute_reward(outcome, latency_ms, None, settings)
+        task_vec = await embedder.embed(task)
+        bandit.update(agent_id, task_vec, reward)
+        await bandit.persist_to_db(conn, agent_id)
+        processed_ids.append(feedback_id)
+
+    now = datetime.now(UTC).isoformat()
+    for feedback_id in processed_ids:
+        await conn.execute(
+            "UPDATE feedback SET processed_at = ? WHERE id = ?",
+            (now, feedback_id),
+        )
+    await conn.commit()
+
+    pending_rows = list(
+        await conn.execute_fetchall("SELECT COUNT(*) FROM feedback WHERE processed_at IS NULL")
+    )
+    if pending_rows:
+        metrics.feedback_queue_depth.set(float(pending_rows[0][0]))
 
 
 async def feedback_processor_loop(
@@ -84,36 +128,7 @@ async def feedback_processor_loop(
                 )
                 if not rows:
                     continue
-
-                processed_ids: list[str] = []
-                for row in rows:
-                    feedback_id: str = row[0]
-                    agent_id: str = row[1]
-                    outcome = OutcomeEnum(row[2])
-                    latency_ms: float | None = row[3]
-                    task: str = row[4]
-                    reward = compute_reward(outcome, latency_ms, None, settings)
-                    task_vec = await embedder.embed(task)
-                    bandit.update(agent_id, task_vec, reward)
-                    await bandit.persist_to_db(conn, agent_id)
-                    processed_ids.append(feedback_id)
-
-                now = datetime.now(UTC).isoformat()
-                for feedback_id in processed_ids:
-                    await conn.execute(
-                        "UPDATE feedback SET processed_at = ? WHERE id = ?",
-                        (now, feedback_id),
-                    )
-                await conn.commit()
-
-                pending_rows = list(
-                    await conn.execute_fetchall(
-                        "SELECT COUNT(*) FROM feedback WHERE processed_at IS NULL"
-                    )
-                )
-                if pending_rows:
-                    metrics.feedback_queue_depth.set(float(pending_rows[0][0]))
-
+                await _process_feedback_batch(conn, rows, bandit, embedder, settings)
         except asyncio.CancelledError:
             break
         except Exception:

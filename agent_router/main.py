@@ -161,12 +161,15 @@ def create_app() -> FastAPI:
 
     @app.post("/route", response_model=RouteResponse)
     @limiter.limit(
-        lambda: f"{app.state.settings.rate_limit_route_rps}/second"
-        if hasattr(app.state, "settings")
-        else "100/second"
+        lambda: (
+            f"{app.state.settings.rate_limit_route_rps}/second"
+            if hasattr(app.state, "settings")
+            else "100/second"
+        )
     )
     async def route_task(
-        request: Request, payload: RouteRequest = Body()  # noqa: B008
+        request: Request,
+        payload: RouteRequest = Body(),  # noqa: B008
     ) -> RouteResponse:
         """Route a task to the best-matching agent."""
         settings: Settings = request.app.state.settings

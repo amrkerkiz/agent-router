@@ -31,6 +31,15 @@ class SemanticScorer:
             vecs = [await self._embedder.embed(a) for a in anchors]
             self._anchor_matrix[agent_id] = np.stack(vecs)
 
+    def _normalise(self, raw: dict[str, float], scored: dict[str, float]) -> dict[str, float]:
+        """Return min-max normalised scores; agents without anchors score 0.0."""
+        lo = min(scored.values())
+        hi = max(scored.values())
+        if hi - lo < _EPS:
+            return {aid: (1.0 if aid in scored else 0.0) for aid in raw}
+        span = hi - lo
+        return {aid: ((raw[aid] - lo) / span if aid in scored else 0.0) for aid in raw}
+
     async def score(
         self, task_vec: npt.NDArray[np.float32], agent_ids: list[str]
     ) -> dict[str, float]:
@@ -48,27 +57,10 @@ class SemanticScorer:
                 sims: npt.NDArray[np.float32] = matrix @ task_vec
                 raw[agent_id] = float(np.max(sims))
 
-        # Separate agents-with-anchors for normalisation
         scored = {aid: v for aid, v in raw.items() if self._anchor_matrix.get(aid) is not None}
         if not scored:
             return {aid: 0.0 for aid in agent_ids}
-
-        lo = min(scored.values())
-        hi = max(scored.values())
-
-        result: dict[str, float] = {}
-        if hi - lo < _EPS:
-            # All scored agents are identical — normalise to 1.0 per spec.
-            for agent_id in agent_ids:
-                result[agent_id] = 1.0 if agent_id in scored else 0.0
-        else:
-            span = hi - lo
-            for agent_id in agent_ids:
-                if agent_id in scored:
-                    result[agent_id] = (raw[agent_id] - lo) / span
-                else:
-                    result[agent_id] = 0.0
-        return result
+        return self._normalise(raw, scored)
 
     async def update_agent(self, agent: dict[str, Any]) -> None:
         """Re-embed anchors for a single agent."""
