@@ -34,3 +34,7 @@ feedback_queue_depth = Gauge(
     "agent_router_feedback_queue_depth",
     "Number of feedback items pending processing",
 )
+bandit_resets_total = Counter(
+    "agent_router_bandit_resets_total",
+    "Number of times bandit state was reset due to NaN/Inf",
+)

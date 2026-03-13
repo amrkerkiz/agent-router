@@ -1,7 +1,7 @@
 # Agent Router Progress
 
-Active Phase: P08 - LinUCB Bandit
-Last Commit: feat: add agent and rule CRUD endpoints with DB persistence
+Active Phase: P09 - Route Pipeline
+Last Commit: feat: add LinUCB bandit with JL projection, NaN guard, and SQLite persistence
 Active Stream: shared-base
 Branch: shared-base
 
@@ -15,7 +15,7 @@ Branch: shared-base
 - [x] P05 - Rule Engine
 - [x] P06 - Semantic Scorer
 - [x] P07 - Agent + Rule CRUD
-- [ ] P08 - LinUCB Bandit
+- [x] P08 - LinUCB Bandit
 - [ ] P09 - Route Pipeline
 - [ ] P10 - Feedback Processing
 - [ ] P11 - Hardening
