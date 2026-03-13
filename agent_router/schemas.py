@@ -28,12 +28,30 @@ class RoutingStrategy(StrEnum):
     cache_hit = "cache_hit"
 
 
+class RuleType(StrEnum):
+    """Supported rule matching strategies."""
+
+    keyword_match = "keyword_match"
+    regex_match = "regex_match"
+    metadata_equals = "metadata_equals"
+    tag_any = "tag_any"
+    always = "always"
+
+
+class RuleEffect(StrEnum):
+    """Effect applied when a rule matches."""
+
+    exclusive = "exclusive"
+    prepend = "prepend"
+
+
 class RouteContext(BaseModel):
     """Optional request context sent by clients."""
 
     user_id: str | None = None
     session_id: str | None = None
     metadata: dict[str, Any] | None = None
+    tags: list[str] = Field(default_factory=list)
 
 
 class RouteOptions(BaseModel):

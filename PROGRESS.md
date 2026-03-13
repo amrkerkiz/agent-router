@@ -1,7 +1,7 @@
 # Agent Router Progress
 
-Active Phase: P05 - Rule Engine
-Last Commit: feat: add embedding layer with mock and fastembed backends plus cashews LRU cache
+Active Phase: P06 - Semantic Scorer
+Last Commit: feat: add Rule Engine with all five rule types and hot-reload support
 Active Stream: shared-base
 Branch: shared-base
 
@@ -12,7 +12,7 @@ Branch: shared-base
 - [x] P02 - SQLite Database Layer + Alembic Migration
 - [x] P03 - FastAPI Skeleton + Prometheus Metrics
 - [x] P04 - Embedding Layer
-- [ ] P05 - Rule Engine
+- [x] P05 - Rule Engine
 - [ ] P06 - Semantic Scorer
 - [ ] P07 - Agent + Rule CRUD
 - [ ] P08 - LinUCB Bandit
