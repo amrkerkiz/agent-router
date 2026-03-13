@@ -1,7 +1,7 @@
 # Agent Router Progress
 
-Active Phase: P03 - HTTP Skeleton + Prometheus Metrics
-Last Commit: feat: add SQLite database layer and initial Alembic migration
+Active Phase: P04 - Embedding Layer
+Last Commit: feat: add FastAPI skeleton with all endpoints stubbed and Prometheus metrics
 Active Stream: shared-base
 Branch: shared-base
 
@@ -10,7 +10,7 @@ Branch: shared-base
 - [x] P00 - Project Skeleton
 - [x] P01 - Pydantic Schemas + Configuration
 - [x] P02 - SQLite Database Layer + Alembic Migration
-- [ ] P03 - FastAPI Skeleton + Prometheus Metrics
+- [x] P03 - FastAPI Skeleton + Prometheus Metrics
 - [ ] P04 - Embedding Layer
 - [ ] P05 - Rule Engine
 - [ ] P06 - Semantic Scorer
