@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import re
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from time import perf_counter
-from typing import cast
+from typing import Any, cast
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response, status
@@ -14,8 +18,17 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from agent_router import metrics
 from agent_router.config import Settings, get_settings
-from agent_router.db import run_migrations
-from agent_router.schemas import FeedbackAck, FeedbackRequest, RouteRequest
+from agent_router.db import get_db_conn, run_migrations
+from agent_router.embed import build_embedder
+from agent_router.schemas import (
+    AgentUpsert,
+    FeedbackAck,
+    FeedbackRequest,
+    RouteRequest,
+    RuleType,
+    RuleUpsert,
+)
+from agent_router.semantic import SemanticScorer
 
 
 def _resolve_settings(app: FastAPI) -> Settings:
@@ -33,8 +46,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.ready = False
     app.state.shutting_down = False
     app.state.inflight_requests = 0
-    app.state.settings = _resolve_settings(app)
-    await run_migrations(app.state.settings.db_path)
+    settings = _resolve_settings(app)
+    app.state.settings = settings
+    await run_migrations(settings.db_path)
+    embedder = build_embedder(settings)
+    scorer = SemanticScorer(embedder)
+    async with get_db_conn(settings.db_path) as conn:
+        rows = await conn.execute_fetchall("SELECT id, anchor_phrases FROM agents")
+        agents_data = [{"agent_id": row[0], "anchors": json.loads(row[1])} for row in rows]
+    await scorer.load_anchors(agents_data)
+    app.state.scorer = scorer
     app.state.ready = True
     yield
     app.state.ready = False
@@ -110,35 +131,132 @@ def create_app() -> FastAPI:
         )
 
     @app.get("/agents")
-    async def list_agents() -> list[dict[str, str]]:
+    async def list_agents(request: Request) -> list[dict[str, Any]]:
         """Return the current agent catalog."""
-        return []
+        settings: Settings = request.app.state.settings
+        async with get_db_conn(settings.db_path) as conn:
+            rows = await conn.execute_fetchall(
+                "SELECT id, name, description, tags, anchor_phrases FROM agents"
+            )
+        return [
+            {
+                "agent_id": row[0],
+                "name": row[1],
+                "description": row[2],
+                "tags": json.loads(row[3]),
+                "anchor_phrases": json.loads(row[4]),
+            }
+            for row in rows
+        ]
 
     @app.get("/agents/rules")
-    async def list_rules() -> list[dict[str, str]]:
+    async def list_rules(request: Request) -> list[dict[str, Any]]:
         """Return the current rule set."""
-        return []
+        settings: Settings = request.app.state.settings
+        async with get_db_conn(settings.db_path) as conn:
+            rows = await conn.execute_fetchall(
+                "SELECT id, rule_type, effect, agent_ids, pattern, priority FROM rule_set"
+            )
+        return [
+            {
+                "id": row[0],
+                "rule_type": row[1],
+                "effect": row[2],
+                "agent_id": json.loads(row[3])[0] if row[3] else "",
+                "pattern": row[4],
+                "priority": row[5],
+            }
+            for row in rows
+        ]
 
     @app.put("/agents/rules")
-    async def replace_rules() -> Response:
-        """Replace rules once the rule engine lands in a later phase."""
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="Rule replacement not implemented yet.",
-        )
+    async def upsert_rule(payload: RuleUpsert, request: Request) -> dict[str, str]:
+        """Add or update a routing rule."""
+        if payload.rule_type == RuleType.regex_match:
+            if payload.pattern is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="regex_match rule requires a pattern.",
+                )
+            try:
+                re.compile(payload.pattern)
+            except re.error as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Invalid regex pattern: {exc}",
+                ) from exc
+        settings: Settings = request.app.state.settings
+        rule_id = str(uuid4())
+        agent_ids_json = json.dumps([payload.agent_id])
+        pattern_val = payload.pattern or ""
+        async with get_db_conn(settings.db_path) as conn:
+            await conn.execute(
+                """INSERT INTO rule_set (id, name, rule_type, pattern, agent_ids, priority, effect)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    rule_id,
+                    f"{payload.rule_type}-{payload.agent_id}",
+                    str(payload.rule_type),
+                    pattern_val,
+                    agent_ids_json,
+                    payload.priority,
+                    str(payload.effect),
+                ),
+            )
+            await conn.commit()
+        return {"id": rule_id}
 
     @app.get("/agents/{agent_id}")
-    async def get_agent(agent_id: str) -> dict[str, str]:
-        """Return a placeholder agent record."""
-        return {"agent_id": agent_id}
+    async def get_agent(agent_id: str, request: Request) -> dict[str, Any]:
+        """Return a single agent record."""
+        settings: Settings = request.app.state.settings
+        async with get_db_conn(settings.db_path) as conn:
+            rows = await conn.execute_fetchall(
+                "SELECT id, name, description, tags, anchor_phrases FROM agents WHERE id = ?",
+                (agent_id,),
+            )
+        row_list = list(rows)
+        if not row_list:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+        row = row_list[0]
+        return {
+            "agent_id": row[0],
+            "name": row[1],
+            "description": row[2],
+            "tags": json.loads(row[3]),
+            "anchor_phrases": json.loads(row[4]),
+        }
 
-    @app.put("/agents/{agent_id}")
-    async def upsert_agent(agent_id: str) -> Response:
-        """Upsert an agent once CRUD wiring lands in a later phase."""
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail=f"Agent update not implemented for {agent_id}.",
+    @app.put("/agents/{agent_id}", status_code=status.HTTP_200_OK)
+    async def upsert_agent(agent_id: str, payload: AgentUpsert, request: Request) -> dict[str, str]:
+        """Create or update an agent and trigger background anchor re-embedding."""
+        settings: Settings = request.app.state.settings
+        now = datetime.now(UTC).isoformat()
+        async with get_db_conn(settings.db_path) as conn:
+            await conn.execute(
+                """INSERT INTO agents (id, name, description, tags, anchor_phrases, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     name=excluded.name,
+                     description=excluded.description,
+                     tags=excluded.tags,
+                     anchor_phrases=excluded.anchor_phrases,
+                     updated_at=excluded.updated_at""",
+                (
+                    agent_id,
+                    payload.name,
+                    payload.description,
+                    json.dumps(payload.tags),
+                    json.dumps(payload.anchor_phrases),
+                    now,
+                ),
+            )
+            await conn.commit()
+        scorer: SemanticScorer = request.app.state.scorer
+        asyncio.create_task(
+            scorer.update_agent({"agent_id": agent_id, "anchors": payload.anchor_phrases})
         )
+        return {"agent_id": agent_id}
 
     @app.delete("/agents/{agent_id}")
     async def delete_agent(agent_id: str) -> dict[str, str]:

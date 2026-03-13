@@ -1,7 +1,7 @@
 # Agent Router Progress
 
-Active Phase: P07 - Agent + Rule CRUD
-Last Commit: feat: add SemanticScorer with cosine similarity and anchor embeddings
+Active Phase: P08 - LinUCB Bandit
+Last Commit: feat: add agent and rule CRUD endpoints with DB persistence
 Active Stream: shared-base
 Branch: shared-base
 
@@ -14,7 +14,7 @@ Branch: shared-base
 - [x] P04 - Embedding Layer
 - [x] P05 - Rule Engine
 - [x] P06 - Semantic Scorer
-- [ ] P07 - Agent + Rule CRUD
+- [x] P07 - Agent + Rule CRUD
 - [ ] P08 - LinUCB Bandit
 - [ ] P09 - Route Pipeline
 - [ ] P10 - Feedback Processing

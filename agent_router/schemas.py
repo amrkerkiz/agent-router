@@ -106,6 +106,25 @@ class FeedbackRequest(BaseModel):
     quality_score: float | None = None
 
 
+class AgentUpsert(BaseModel):
+    """Request body for creating or updating an agent."""
+
+    name: str
+    description: str
+    tags: list[str] = []
+    anchor_phrases: list[str] = []
+
+
+class RuleUpsert(BaseModel):
+    """Request body for creating or updating a routing rule."""
+
+    rule_type: RuleType
+    effect: RuleEffect
+    agent_id: str
+    pattern: str | None = None
+    priority: int = 10
+
+
 class FeedbackAck(BaseModel):
     """Acknowledgement returned when feedback is accepted."""
 

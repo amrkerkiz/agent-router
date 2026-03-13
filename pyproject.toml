@@ -18,6 +18,7 @@ dependencies = [
     "prometheus-client>=0.20,<0.21",
     "cashews>=1,<8",
     "slowapi>=0.1,<0.2",
+    "greenlet>=3.3.2",
 ]
 
 [dependency-groups]
