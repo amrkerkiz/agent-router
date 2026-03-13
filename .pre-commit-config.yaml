@@ -1,61 +1,72 @@
 default_stages: [pre-commit]
-minimum_pre_commit_version: "4.0.0"
+minimum_pre_commit_version: "3.7.0"
 
+# Setup: uv sync && pre-commit install
 repos:
   - repo: local
     hooks:
-      - id: ruff
-        name: ruff
-        entry: uv run --only-group dev python scripts/run_hook.py ruff
+      - id: ruff-check
+        name: ruff check
+        entry: .venv/Scripts/python.exe -m ruff check .
         language: system
         types: [python]
         pass_filenames: false
 
-      - id: pyright
-        name: pyright
-        entry: uv run --only-group dev python scripts/run_hook.py pyright
+      - id: ruff-format-check
+        name: ruff format --check
+        entry: .venv/Scripts/python.exe -m ruff format --check .
         language: system
         types: [python]
+        pass_filenames: false
+
+      # — Type Checking
+      - id: mypy
+        name: mypy (strict type checking)
+        description: Static type checking with mypy in strict mode.
+        entry: .venv/Scripts/python.exe -m mypy agent_router/ --strict
+        language: system
+        types: [python]
+        always_run: true
         pass_filenames: false
 
       - id: xenon
         name: xenon
-        entry: uv run --only-group dev python scripts/run_hook.py xenon
+        entry: .venv/Scripts/python.exe -m xenon --max-absolute B --max-modules A --max-average A agent_router/
         language: system
         types: [python]
         pass_filenames: false
 
       - id: bandit
         name: bandit
-        entry: uv run --only-group dev python scripts/run_hook.py bandit
+        entry: .venv/Scripts/python.exe -m bandit -q -r agent_router/ -c pyproject.toml
         language: system
         types: [python]
         pass_filenames: false
 
       - id: interrogate
         name: interrogate
-        entry: uv run --only-group dev python scripts/run_hook.py interrogate
+        entry: .venv/Scripts/python.exe -m interrogate --ignore-init-module --ignore-init-method --ignore-magic --fail-under 80 agent_router/
         language: system
         types: [python]
         pass_filenames: false
 
-      - id: skylos
-        name: skylos
-        entry: uv run --only-group dev python scripts/run_hook.py skylos
+      - id: vulture
+        name: vulture
+        entry: .venv/Scripts/python.exe -m vulture agent_router/ --min-confidence 80
         language: system
         types: [python]
         pass_filenames: false
 
       - id: pytest
         name: pytest
-        entry: uv run --only-group dev python scripts/run_hook.py pytest
+        entry: .venv/Scripts/python.exe -m pytest -v
         language: system
         pass_filenames: false
         stages: [pre-push, manual]
 
       - id: pytest-cov
         name: pytest-cov
-        entry: uv run --only-group dev python scripts/run_hook.py pytest-cov
+        entry: .venv/Scripts/python.exe -m pytest -v --cov-report=term --cov=agent_router
         language: system
         pass_filenames: false
         stages: [pre-push, manual]

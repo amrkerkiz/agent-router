@@ -1,0 +1,20 @@
+configDefinitions:
+  application.properties:
+    embedProvider:
+      description: "Embedding backend: onnx_local (production) or mock (testing)"
+      type: "STRING"
+      kind: "SINGLE"
+      defaultValue: "onnx_local"
+    embedModelPath:
+      description: "Path to ONNX model directory (bge-small-en-v1.5)"
+      type: "STRING"
+      kind: "SINGLE"
+      defaultValue: "/opt/app/models/bge-small-en-v1.5"
+    banditAlpha:
+      description: "LinUCB exploration coefficient (0.0=greedy, higher=explore)"
+      type: "STRING"
+      kind: "SINGLE"
+      defaultValue: "0.2"
+configOverrides:
+  application:
+    embedProvider: "onnx_local"
