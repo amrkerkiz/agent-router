@@ -229,4 +229,8 @@ git commit -m "feat: add FastAPI skeleton with all endpoints stubbed and Prometh
 - `GET /metrics` returns Prometheus text with `agent_router_requests_total`.
 
 ## Next
-Open **P04-embeddings.md** and begin immediately.
+The shared base is ready. Fan out into the concurrent streams:
+
+- Stream 2: open **P04-embeddings.md** and continue with `P06`, then `P08`.
+- Stream 3: open **P05-rules.md** and continue with `P07`.
+- Hold Stream 1 until Streams 2 and 3 are merged into an integration branch.

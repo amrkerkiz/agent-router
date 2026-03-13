@@ -231,4 +231,4 @@ git commit -m "feat: add feedback endpoint and async bandit update loop"
 - Stale feedback returns 410.
 
 ## Next
-Open P11-hardening.md and begin immediately.
+Merge Stream 1, then resume Stream 3 with `P11-hardening.md`.

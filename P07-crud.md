@@ -182,4 +182,5 @@ git commit -m "feat: add agent and rule CRUD endpoints with DB persistence"
 - Duplicate upsert does not create duplicate agent records.
 
 ## Next
-Open **P08-bandit.md** and begin immediately.
+Stream 3 is at its first merge checkpoint. Wait for Stream 2 to finish `P08`,
+then merge Streams 2 and 3 into the integration branch before starting `P09`.

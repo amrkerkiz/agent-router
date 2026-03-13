@@ -181,4 +181,4 @@ git commit -m "feat: add Rule Engine with all five rule types and hot-reload sup
 - Lower priority integer = higher precedence (tested).
 
 ## Next
-Open **P06-semantic.md** and begin immediately.
+In Stream 3, continue with **P07-crud.md**.

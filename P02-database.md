@@ -193,4 +193,4 @@ git commit -m "feat: add SQLite database layer and initial Alembic migration"
 - `feedback.request_id` UNIQUE constraint is enforced (tested).
 
 ## Next
-Open **P03-http-skeleton.md** and begin immediately.
+Continue the shared base stream with **P03-http-skeleton.md**.

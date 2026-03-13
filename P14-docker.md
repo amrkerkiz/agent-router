@@ -225,4 +225,4 @@ git commit -m "feat: add Dockerfile, docker-compose, CI pipeline, and README"
 - `README.md` exists with all 8 sections.
 
 ## Next
-Open P15-eval.md and begin immediately.
+In Stream 3, continue with `P15-eval.md`.

@@ -235,4 +235,4 @@ git commit -m "test: add acceptance criteria suite and document remaining AC gap
 - P12 remains the source of truth for AC3 and AC8 until the suite is consolidated.
 
 ## Next
-Open P14-docker.md and begin immediately.
+In Stream 3, continue with `P14-docker.md`.
