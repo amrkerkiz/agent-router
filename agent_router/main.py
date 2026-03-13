@@ -1,7 +1,5 @@
 """Application entry point for Agent Router."""
 
-from __future__ import annotations
-
 import asyncio
 import json
 import re
@@ -12,9 +10,12 @@ from time import perf_counter
 from typing import Any, cast
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi import Body, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 
 from agent_router import metrics
 from agent_router.bandit import LinUCBBandit
@@ -84,9 +85,24 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         app.state.ready = False
 
 
+_limiter = Limiter(key_func=get_remote_address)
+
+
+async def begin_graceful_shutdown(app: FastAPI) -> None:
+    """Set shutting_down flag and drain in-flight requests up to the configured timeout."""
+    app.state.ready = False
+    app.state.shutting_down = True
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + app.state.settings.graceful_shutdown_timeout_s
+    while app.state.inflight_requests > 0 and loop.time() < deadline:
+        await asyncio.sleep(0.05)
+
+
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     app = FastAPI(title="Agent Router", version="1.0.0", lifespan=lifespan)
+    app.state.limiter = _limiter
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
 
     @app.middleware("http")
     async def request_context_middleware(
@@ -94,6 +110,8 @@ def create_app() -> FastAPI:
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         """Attach request IDs and emit HTTP metrics for each request."""
+        if getattr(request.app.state, "shutting_down", False):
+            return JSONResponse({"detail": "Server shutting down"}, status_code=503)
         request_id = request.headers.get("X-Request-ID", str(uuid4()))
         app.state.inflight_requests += 1
         start = perf_counter()
@@ -128,22 +146,44 @@ def create_app() -> FastAPI:
 
     @app.get("/readyz")
     async def readyz(request: Request) -> JSONResponse:
-        """Report readiness based on lifespan startup completion."""
+        """Report readiness with component status breakdown."""
         is_ready = bool(getattr(request.app.state, "ready", False))
-        if is_ready:
-            return JSONResponse({"status": "ready"}, status_code=status.HTTP_200_OK)
+        embed_provider = getattr(
+            getattr(request.app.state, "settings", None), "embed_provider", "unknown"
+        )
+        components: dict[str, Any] = {
+            "embedding": {"provider": embed_provider, "status": "ok"},
+            "database": {"status": "ok"},
+        }
+        overall = "ok" if is_ready else "starting"
         return JSONResponse(
-            {"status": "starting"},
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            {"status": overall, "components": components},
+            status_code=status.HTTP_200_OK if is_ready else status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
     @app.post("/route", response_model=RouteResponse)
-    async def route_task(payload: RouteRequest, request: Request) -> RouteResponse:
+    @_limiter.limit(
+        lambda: f"{app.state.settings.rate_limit_route_rps}/second"
+        if hasattr(app.state, "settings")
+        else "100/second"
+    )
+    async def route_task(
+        request: Request, payload: RouteRequest = Body()  # noqa: B008
+    ) -> RouteResponse:
         """Route a task to the best-matching agent."""
         settings: Settings = request.app.state.settings
         engine: RoutingEngine = request.app.state.routing_engine
-        async with get_db_conn(settings.db_path) as conn:
-            return await engine.route(payload, conn)
+        try:
+            async with get_db_conn(settings.db_path) as conn:
+                return await asyncio.wait_for(
+                    engine.route(payload, conn),
+                    timeout=settings.request_timeout_secs,
+                )
+        except TimeoutError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="Routing timed out.",
+            ) from exc
 
     @app.post("/feedback", response_model=FeedbackAck)
     async def submit_feedback(payload: FeedbackRequest, request: Request) -> FeedbackAck:

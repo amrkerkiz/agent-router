@@ -1,7 +1,7 @@
 # Agent Router Progress
 
-Active Phase: P11 - Hardening
-Last Commit: feat: add feedback endpoint and async bandit update loop
+Active Phase: P12 - Learning Loop Integration Test
+Last Commit: feat: production hardening with rate limiting, timeout, graceful shutdown
 Active Stream: shared-base
 Branch: shared-base
 
@@ -18,7 +18,7 @@ Branch: shared-base
 - [x] P08 - LinUCB Bandit
 - [x] P09 - Route Pipeline
 - [x] P10 - Feedback Processing
-- [ ] P11 - Hardening
+- [x] P11 - Hardening
 - [ ] P12 - Learning Loop Integration Test
 - [ ] P13 - Acceptance Test Suite
 - [ ] P14 - Docker, CI, and README

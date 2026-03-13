@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     reward_clip_max: float = 2.0
     bandit_update_interval_s: float = 5.0
     bandit_update_batch_size: int = 50
+    graceful_shutdown_timeout_s: float = 5.0
 
     @model_validator(mode="after")
     def validate_route_alpha_weights(self) -> Settings:
