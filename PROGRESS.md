@@ -1,7 +1,7 @@
 # Agent Router Progress
 
-Active Phase: P02 - Database Layer + Alembic Migrations
-Last Commit: feat: add Pydantic schemas and validated Settings
+Active Phase: P03 - HTTP Skeleton + Prometheus Metrics
+Last Commit: feat: add SQLite database layer and initial Alembic migration
 Active Stream: shared-base
 Branch: shared-base
 
@@ -9,7 +9,7 @@ Branch: shared-base
 
 - [x] P00 - Project Skeleton
 - [x] P01 - Pydantic Schemas + Configuration
-- [ ] P02 - SQLite Database Layer + Alembic Migration
+- [x] P02 - SQLite Database Layer + Alembic Migration
 - [ ] P03 - FastAPI Skeleton + Prometheus Metrics
 - [ ] P04 - Embedding Layer
 - [ ] P05 - Rule Engine
