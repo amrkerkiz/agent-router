@@ -1,7 +1,7 @@
 # Agent Router Progress
 
-Active Phase: P13 - Acceptance Test Suite
-Last Commit: test: add learning loop integration test (AC3, AC4, AC8)
+Active Phase: P14 - Docker, CI, and README
+Last Commit: test: add acceptance criteria suite and document remaining AC gaps
 Active Stream: shared-base
 Branch: shared-base
 
@@ -20,7 +20,7 @@ Branch: shared-base
 - [x] P10 - Feedback Processing
 - [x] P11 - Hardening
 - [x] P12 - Learning Loop Integration Test
-- [ ] P13 - Acceptance Test Suite
+- [x] P13 - Acceptance Test Suite
 - [ ] P14 - Docker, CI, and README
 - [ ] P15 - Eval Harness + HTML Report
 

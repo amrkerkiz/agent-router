@@ -85,9 +85,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         app.state.ready = False
 
 
-_limiter = Limiter(key_func=get_remote_address)
-
-
 async def begin_graceful_shutdown(app: FastAPI) -> None:
     """Set shutting_down flag and drain in-flight requests up to the configured timeout."""
     app.state.ready = False
@@ -100,8 +97,9 @@ async def begin_graceful_shutdown(app: FastAPI) -> None:
 
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
+    limiter = Limiter(key_func=get_remote_address)
     app = FastAPI(title="Agent Router", version="1.0.0", lifespan=lifespan)
-    app.state.limiter = _limiter
+    app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
 
     @app.middleware("http")
@@ -162,7 +160,7 @@ def create_app() -> FastAPI:
         )
 
     @app.post("/route", response_model=RouteResponse)
-    @_limiter.limit(
+    @limiter.limit(
         lambda: f"{app.state.settings.rate_limit_route_rps}/second"
         if hasattr(app.state, "settings")
         else "100/second"
