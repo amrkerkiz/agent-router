@@ -80,11 +80,6 @@ class RuleEngine:
         return [], None
 
     @classmethod
-    def from_db(cls) -> RuleEngine:
-        """Stub: returns an empty engine. Wired to DB in P07."""
-        return cls([])
-
-    @classmethod
     async def load_from_db(cls, conn: aiosqlite.Connection) -> RuleEngine:
         """Load all rules from the rule_set table and return a RuleEngine."""
         rows = await conn.execute_fetchall(

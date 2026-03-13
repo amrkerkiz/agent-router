@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import aiosqlite
 
+from agent_router import metrics
 from agent_router.bandit import LinUCBBandit
 from agent_router.combiner import combine
 from agent_router.config import Settings
@@ -229,6 +230,10 @@ class RoutingEngine:
         )
         if ttl > 0:
             self._cache[key] = (time.monotonic() + ttl, response)
+        metrics.routings_total.labels(
+            strategy=RoutingStrategy.rule_exclusive.value,
+            agent_id=primary_id,
+        ).inc()
         return response
 
     async def route(self, payload: RouteRequest) -> RouteResponse:
@@ -293,6 +298,10 @@ class RoutingEngine:
             primary=primary_rec,
             alternatives=alternatives,
         )
+        metrics.routings_total.labels(
+            strategy=strategy.value,
+            agent_id=primary_rec.agent_id,
+        ).inc()
 
         if ttl > 0:
             self._cache[key] = (time.monotonic() + ttl, response)

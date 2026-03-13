@@ -2,7 +2,7 @@
 
 Revision ID: 0003
 Revises: 0002
-Create Date: 2026-03-13 00:00:01
+Create Date: 2026-03-13 00:00:00
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """Add quality_score column to feedback table."""
+    """Add quality_score FLOAT column to feedback table."""
     with op.batch_alter_table("feedback") as batch_op:
         batch_op.add_column(sa.Column("quality_score", sa.Float(), nullable=True))
 

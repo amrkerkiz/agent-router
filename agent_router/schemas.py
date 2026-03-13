@@ -122,8 +122,8 @@ class AgentUpsert(BaseModel):
 
     name: str
     description: str
-    tags: list[str] = []
-    anchor_phrases: list[str] = []
+    tags: list[str] = Field(default_factory=list)
+    anchor_phrases: list[str] = Field(default_factory=list)
 
 
 class RuleUpsert(BaseModel):
