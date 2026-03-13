@@ -20,7 +20,7 @@ This checklist tracks what remains to make this repo credibly support a `500 DAU
 
 ## 2. Turn the current harness output into before/after evidence
 
-- [ ] Produce a single comparison table for all completed benchmark runs showing:
+- [x] Produce a single comparison table for all completed benchmark runs showing:
   - runtime phase
   - target users
   - achieved RPS
@@ -29,11 +29,11 @@ This checklist tracks what remains to make this repo credibly support a `500 DAU
   - feedback queue depth
   - routing-log queue depth
   - inferred bottleneck
-- [ ] Add a stage-by-stage before/after summary that answers:
+- [x] Add a stage-by-stage before/after summary that answers:
   - what changed
   - why that bottleneck was limiting
   - what the new measured ceiling became
-- [ ] Store the comparison in a repo doc instead of leaving evidence split across JSON and HTML artifacts.
+- [x] Store the comparison in a repo doc instead of leaving evidence split across JSON and HTML artifacts.
 
 ## 3. Close the current live-system evidence gap
 
