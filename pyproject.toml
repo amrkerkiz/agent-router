@@ -3,18 +3,27 @@ name = "agent-router"
 version = "0.1.0"
 description = "Repository tooling and quality gates for Agent Router."
 requires-python = ">=3.12"
+dependencies = []
 
 [dependency-groups]
+app = [
+    "aiohttp==3.13.3",
+    "huggingface-hub==1.7.0rc1",
+    "pydantic==2.13.0b2",
+    "pytest==9.0.2",
+    "pytest-cov==7.0.0",
+    "starlette==1.0.0rc1",
+]
 dev = [
-    "bandit>=1.7,<2",
-    "interrogate>=1.7,<2",
-    "pre-commit>=4.0,<5",
+    "bandit>=1.7",
+    "interrogate>=1.7",
+    "pre-commit>=4.0",
     "pyright>=1.1.0",
-    "pytest>=8.0,<9",
-    "pytest-cov>=5.0,<6",
-    "ruff>=0.6,<1",
-    "skylos>=3.5,<4",
-    "xenon>=0.9,<1",
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+    "skylos>=3.5",
+    "xenon>=0.9",
 ]
 
 [tool.pytest.ini_options]
