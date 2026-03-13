@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sqlite3
 from collections.abc import Callable, Iterable
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 
-import aiosqlite
-
 from agent_router import metrics
 from agent_router.bandit import LinUCBBandit
 from agent_router.config import Settings
+from agent_router.db import DatabaseConnection
 from agent_router.embed import EmbedderBase
 from agent_router.schemas import OutcomeEnum
 
@@ -67,8 +65,8 @@ def compute_reward(
 
 
 async def _process_feedback_batch(
-    conn: aiosqlite.Connection,
-    rows: Iterable[sqlite3.Row],
+    conn: DatabaseConnection,
+    rows: Iterable[tuple[object, ...]],
     bandit: LinUCBBandit,
     embedder: EmbedderBase,
     settings: Settings,
@@ -105,7 +103,7 @@ async def _process_feedback_batch(
 
 
 async def feedback_processor_loop(
-    db_factory: Callable[[], AbstractAsyncContextManager[aiosqlite.Connection]],
+    db_factory: Callable[[], AbstractAsyncContextManager[DatabaseConnection]],
     bandit: LinUCBBandit,
     embedder: EmbedderBase,
     settings: Settings,

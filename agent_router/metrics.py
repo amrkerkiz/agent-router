@@ -16,6 +16,11 @@ cache_hits_total = Counter(
     "agent_router_cache_hits_total_total",
     "Embedding cache hits",
 )
+route_cache_lookups_total = Counter(
+    "agent_router_route_cache_lookups_total_total",
+    "Route-cache lookups grouped by outcome",
+    ["result"],
+)
 embed_latency_ms = Histogram(
     "agent_router_embed_latency_ms",
     "Embedding inference latency in ms",

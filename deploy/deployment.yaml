@@ -11,6 +11,10 @@ spec:
     metadata:
       labels:
         app: agent-router
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /metrics
+        prometheus.io/port: "8080"
     spec:
       containers:
         - name: agent-router
@@ -22,11 +26,16 @@ spec:
           env:
             - name: PORT
               value: "8080"
-            - name: DB_PATH
-              value: /data/agent-router.db
-          volumeMounts:
-            - name: data
-              mountPath: /data
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: agent-router-secrets
+                  key: database-url
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: agent-router-secrets
+                  key: redis-url
           startupProbe:
             httpGet:
               path: /healthz
@@ -50,29 +59,15 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
-      volumes:
-        - name: data
-          persistentVolumeClaim:
-            claimName: agent-router-data
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: agent-router-data
-spec:
-  # Set storageClassName to a class available in your cluster.
-  # Omitting it uses the cluster default, which may not exist everywhere.
-  # storageClassName: standard
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 1Gi
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: agent-router
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/path: /metrics
+    prometheus.io/port: "8080"
 spec:
   selector:
     app: agent-router

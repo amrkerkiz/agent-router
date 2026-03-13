@@ -9,8 +9,14 @@ import pytest
 from asgi_lifespan import LifespanManager
 from httpx import ASGITransport, AsyncClient
 
+from agent_router.bandit import LinUCBBandit
 from agent_router.config import Settings, get_settings
+from agent_router.embed import build_embedder, cache, configure_cache
 from agent_router.main import app
+from agent_router.router import RouteRequest, RoutingEngine
+from agent_router.rules import Rule, RuleEngine
+from agent_router.schemas import RouteContext, RuleEffect, RuleType
+from agent_router.semantic import SemanticScorer
 
 
 @pytest.fixture
@@ -56,12 +62,17 @@ async def test_given_agents_registered_when_route_called_then_returns_decision(
 async def test_given_same_task_repeated_when_routed_then_second_is_cache_hit(
     routed_client: AsyncClient,
 ) -> None:
+    from agent_router import metrics
+
     payload = {"task": "implement feature X"}
+    before = metrics.route_cache_lookups_total.labels(result="hit")._value.get()
     await routed_client.post("/route", json=payload)
     r2 = await routed_client.post("/route", json=payload)
+    after = metrics.route_cache_lookups_total.labels(result="hit")._value.get()
     assert r2.status_code == 200
     assert r2.json()["cache_hit"] is True
     assert r2.json()["routing_strategy"] == "cache_hit"
+    assert after > before
 
 
 async def test_given_dry_run_when_routed_then_no_db_record(
@@ -153,3 +164,76 @@ async def test_given_task_over_limit_when_routed_then_422(
 ) -> None:
     r = await routed_client.post("/route", json={"task": "x" * 8193})
     assert r.status_code == 422
+
+
+async def test_shared_cache_namespace_prevents_cross_instance_stale_route_hits() -> None:
+    settings = Settings(embed_provider="mock")
+    await configure_cache(settings)
+    await cache.clear()
+
+    embedder1 = build_embedder(settings)
+    scorer1 = SemanticScorer(embedder1)
+    engine1 = RoutingEngine(embedder1, scorer1, LinUCBBandit(), settings)
+    engine1.replace_agents({"coder": "Coder"})
+    engine1.replace_rule_engine(RuleEngine([]))
+    await scorer1.load_anchors([{"agent_id": "coder", "anchors": ["write code"]}])
+    await engine1.invalidate_route_cache()
+    first = await engine1.route(RouteRequest(task="write code"))
+    assert first.primary.agent_id == "coder"
+
+    embedder2 = build_embedder(settings)
+    scorer2 = SemanticScorer(embedder2)
+    engine2 = RoutingEngine(embedder2, scorer2, LinUCBBandit(), settings)
+    engine2.replace_agents({"reviewer": "Reviewer"})
+    engine2.replace_rule_engine(RuleEngine([]))
+    await scorer2.load_anchors([{"agent_id": "reviewer", "anchors": ["write code"]}])
+    await engine2.invalidate_route_cache()
+    second = await engine2.route(RouteRequest(task="write code"))
+
+    assert second.cache_hit is False
+    assert second.primary.agent_id == "reviewer"
+
+
+async def test_route_cache_key_includes_request_context() -> None:
+    settings = Settings(embed_provider="mock")
+    await configure_cache(settings)
+    await cache.clear()
+
+    embedder = build_embedder(settings)
+    scorer = SemanticScorer(embedder)
+    engine = RoutingEngine(embedder, scorer, LinUCBBandit(), settings)
+    engine.replace_agents({"coder": "Coder", "reviewer": "Reviewer"})
+    engine.replace_rule_engine(
+        RuleEngine(
+            [
+                Rule(
+                    id="rule-code",
+                    rule_type=RuleType.metadata_equals,
+                    effect=RuleEffect.exclusive,
+                    agent_id="coder",
+                    pattern="kind=code",
+                    priority=1,
+                ),
+                Rule(
+                    id="rule-review",
+                    rule_type=RuleType.metadata_equals,
+                    effect=RuleEffect.exclusive,
+                    agent_id="reviewer",
+                    pattern="kind=review",
+                    priority=2,
+                ),
+            ]
+        )
+    )
+    await engine.invalidate_route_cache()
+
+    first = await engine.route(
+        RouteRequest(task="triage request", context=RouteContext(metadata={"kind": "code"}))
+    )
+    second = await engine.route(
+        RouteRequest(task="triage request", context=RouteContext(metadata={"kind": "review"}))
+    )
+
+    assert first.primary.agent_id == "coder"
+    assert second.cache_hit is False
+    assert second.primary.agent_id == "reviewer"

@@ -18,9 +18,6 @@ from agent_router.config import Settings
 
 EMBEDDING_DIM = 384  # BAAI/bge-small-en-v1.5 output dimension
 
-# Initialise cashews in-memory backend once at module load.
-cache.setup("mem://")
-
 try:
     from loguru import logger as _loguru
 except ImportError:
@@ -110,6 +107,12 @@ class CachedEmbedder:
         metrics.embed_latency_ms.observe((perf_counter() - start) * 1000)
         await cache.set(key, vec, expire=self._ttl_s)
         return vec
+
+
+async def configure_cache(settings: Settings) -> None:
+    """Configure the shared cache backend for embeddings and route caching."""
+    cache.setup(settings.resolved_cache_url)
+    await cache.init()
 
 
 def build_embedder(settings: Settings) -> CachedEmbedder:

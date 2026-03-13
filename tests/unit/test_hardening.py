@@ -47,6 +47,24 @@ async def test_given_server_ready_when_readyz_called_then_components_present(
     assert "components" in body
     assert "embedding" in body["components"]
     assert "database" in body["components"]
+    assert "cache" in body["components"]
+
+
+async def test_given_database_check_fails_when_readyz_called_then_503(
+    client: AsyncClient,
+) -> None:
+    with mock.patch(
+        "agent_router.main._database_component_status",
+        return_value={"backend": "sqlite+aiosqlite", "status": "error"},
+    ), mock.patch(
+        "agent_router.main._cache_component_status",
+        return_value={"backend": "mem", "status": "ok"},
+    ):
+        app.state.ready = True
+        r = await client.get("/readyz")
+    assert r.status_code == 503
+    assert r.json()["status"] == "error"
+    assert r.json()["components"]["database"]["status"] == "error"
 
 
 async def test_given_invalid_env_var_when_settings_built_then_validation_error() -> None:
