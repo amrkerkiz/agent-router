@@ -132,7 +132,12 @@ class RoutingEngine:
         cached = await cache.get(key, default=None)
         if cached is not None:
             metrics.route_cache_lookups_total.labels(result="hit").inc()
+            metrics.route_cache_hits_total.inc()
             cached_response = RouteResponse.model_validate(cached)
+            metrics.routings_total.labels(
+                strategy=RoutingStrategy.cache_hit.value,
+                agent_id=cached_response.primary.agent_id,
+            ).inc()
             return RouteResponse(
                 request_id=str(uuid4()),
                 routing_strategy=RoutingStrategy.cache_hit,
@@ -237,6 +242,7 @@ class RoutingEngine:
         request_id: str,
         key: str,
         ttl: float,
+        record_metrics: bool,
     ) -> RouteResponse:
         """Short-circuit and return an exclusive rule response."""
         primary_id = matched_agents[0] if matched_agents else "unknown"
@@ -253,16 +259,18 @@ class RoutingEngine:
         )
         if ttl > 0:
             await cache.set(key, response.model_dump(mode="json"), expire=ttl)
-        metrics.routings_total.labels(
-            strategy=RoutingStrategy.rule_exclusive.value,
-            agent_id=primary_id,
-        ).inc()
+        if record_metrics:
+            metrics.routings_total.labels(
+                strategy=RoutingStrategy.rule_exclusive.value,
+                agent_id=primary_id,
+            ).inc()
         return response
 
     async def route(self, payload: RouteRequest) -> RouteResponse:
         """Execute the routing pipeline."""
         options = payload.options
         top_k = options.top_k if options else 3
+        record_routing_metrics = not (options.dry_run if options else False)
         ttl = self._settings.route_cache_ttl_s
         namespace = await self.ensure_cache_namespace()
         key = _cache_key(f"{namespace}:{payload.task}", top_k, payload.context)
@@ -281,6 +289,7 @@ class RoutingEngine:
                 request_id=request_id,
                 key=key,
                 ttl=ttl,
+                record_metrics=record_routing_metrics,
             )
 
         if not agent_ids:
@@ -322,10 +331,11 @@ class RoutingEngine:
             primary=primary_rec,
             alternatives=alternatives,
         )
-        metrics.routings_total.labels(
-            strategy=strategy.value,
-            agent_id=primary_rec.agent_id,
-        ).inc()
+        if record_routing_metrics:
+            metrics.routings_total.labels(
+                strategy=strategy.value,
+                agent_id=primary_rec.agent_id,
+            ).inc()
 
         if ttl > 0:
             await cache.set(key, response.model_dump(mode="json"), expire=ttl)

@@ -1,6 +1,7 @@
 """Tests for the full /route pipeline."""
 
 import asyncio
+import re
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
@@ -17,6 +18,25 @@ from agent_router.router import RouteRequest, RoutingEngine
 from agent_router.rules import Rule, RuleEngine
 from agent_router.schemas import RouteContext, RuleEffect, RuleType
 from agent_router.semantic import SemanticScorer
+
+
+def _metric_value(body: str, metric_name: str, labels: dict[str, str] | None = None) -> float:
+    pattern = rf"^{re.escape(metric_name)}(?:\{{(?P<labels>[^}}]*)\}})?\s+(?P<value>[0-9.eE+-]+)$"
+    total = 0.0
+    for match in re.finditer(pattern, body, re.MULTILINE):
+        if labels is None:
+            total += float(match.group("value"))
+            continue
+        raw_labels = match.group("labels") or ""
+        parsed_labels = {}
+        for part in raw_labels.split(","):
+            if not part:
+                continue
+            key, _, value = part.partition("=")
+            parsed_labels[key] = value.strip('"')
+        if all(parsed_labels.get(key) == expected for key, expected in labels.items()):
+            total += float(match.group("value"))
+    return total
 
 
 @pytest.fixture
@@ -75,6 +95,19 @@ async def test_given_same_task_repeated_when_routed_then_second_is_cache_hit(
     assert after > before
 
 
+async def test_given_same_task_repeated_when_metrics_checked_then_route_cache_hit_metric_increments(
+    routed_client: AsyncClient,
+) -> None:
+    before = await routed_client.get("/metrics")
+    before_value = _metric_value(before.text, "agent_router_route_cache_hits_total")
+    payload = {"task": "implement feature X"}
+    await routed_client.post("/route", json=payload)
+    await routed_client.post("/route", json=payload)
+    after = await routed_client.get("/metrics")
+    after_value = _metric_value(after.text, "agent_router_route_cache_hits_total")
+    assert after_value == before_value + 1
+
+
 async def test_given_dry_run_when_routed_then_no_db_record(
     routed_client: AsyncClient, tmp_db_path: Path
 ) -> None:
@@ -88,6 +121,20 @@ async def test_given_dry_run_when_routed_then_no_db_record(
     ):
         row = await cur.fetchone()
         assert row is not None and row[0] == 0
+
+
+async def test_given_dry_run_when_metrics_checked_then_routing_counter_does_not_increment(
+    routed_client: AsyncClient,
+) -> None:
+    before = await routed_client.get("/metrics")
+    before_value = _metric_value(before.text, "agent_router_routings_total")
+    response = await routed_client.post(
+        "/route", json={"task": "dry run task", "options": {"dry_run": True}}
+    )
+    assert response.status_code == 200
+    after = await routed_client.get("/metrics")
+    after_value = _metric_value(after.text, "agent_router_routings_total")
+    assert after_value == before_value
 
 
 async def test_given_exclusive_rule_when_routed_then_strategy_is_rule_exclusive(
@@ -108,6 +155,40 @@ async def test_given_exclusive_rule_when_routed_then_strategy_is_rule_exclusive(
     body = r.json()
     assert body["routing_strategy"] == "rule_exclusive"
     assert body["primary"]["agent_id"] == "coder"
+
+
+async def test_given_successful_route_when_metrics_checked_then_routing_counter_increments_once(
+    routed_client: AsyncClient,
+) -> None:
+    before = await routed_client.get("/metrics")
+    before_value = _metric_value(before.text, "agent_router_routings_total")
+    response = await routed_client.post("/route", json={"task": "implement feature in Python"})
+    assert response.status_code == 200
+    after = await routed_client.get("/metrics")
+    after_value = _metric_value(after.text, "agent_router_routings_total")
+    assert after_value == before_value + 1
+
+
+async def test_given_exclusive_rule_route_when_metrics_checked_then_counter_increments_once(
+    routed_client: AsyncClient,
+) -> None:
+    await routed_client.put(
+        "/agents/rules",
+        json={
+            "rule_type": "keyword_match",
+            "effect": "exclusive",
+            "agent_id": "coder",
+            "pattern": "magic keyword",
+            "priority": 1,
+        },
+    )
+    before = await routed_client.get("/metrics")
+    before_value = _metric_value(before.text, "agent_router_routings_total")
+    response = await routed_client.post("/route", json={"task": "use the magic keyword here"})
+    assert response.status_code == 200
+    after = await routed_client.get("/metrics")
+    after_value = _metric_value(after.text, "agent_router_routings_total")
+    assert after_value == before_value + 1
 
 
 async def test_given_prepend_rule_when_routed_then_matching_agent_moves_to_front(

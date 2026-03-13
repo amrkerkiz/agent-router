@@ -66,9 +66,40 @@ async def test_given_task_over_limit_when_post_route_called_then_422(
 async def test_given_server_running_when_metrics_called_then_prometheus_text(
     client: AsyncClient,
 ) -> None:
+    await client.get("/healthz")
+    await client.get("/metrics")
     response = await client.get("/metrics")
     assert response.status_code == 200
     assert b"agent_router_requests_total" in response.content
+    assert b'route="/metrics"' in response.content
+
+
+async def test_given_dynamic_route_when_metrics_scraped_then_route_label_is_normalized(
+    client: AsyncClient,
+) -> None:
+    await client.put(
+        "/agents/example-agent",
+        json={
+            "name": "Example",
+            "description": "Example agent",
+            "tags": [],
+            "anchor_phrases": ["example"],
+        },
+    )
+    response = await client.get("/agents/example-agent")
+    assert response.status_code == 200
+    await client.get("/metrics")
+    metrics_response = await client.get("/metrics")
+    assert b'route="/agents/{agent_id}"' in metrics_response.content
+    assert b'route="/agents/example-agent"' not in metrics_response.content
+
+
+async def test_given_requests_complete_when_metrics_scraped_then_inflight_returns_to_zero(
+    client: AsyncClient,
+) -> None:
+    await client.get("/healthz")
+    response = await client.get("/metrics")
+    assert b"agent_router_inflight_requests 0.0" in response.content
 
 
 async def test_given_request_when_response_received_then_request_id_header_present(

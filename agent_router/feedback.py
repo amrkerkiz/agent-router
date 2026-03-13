@@ -101,6 +101,8 @@ async def _process_feedback_batch(
     )
     if pending_rows:
         metrics.feedback_queue_depth.set(float(pending_rows[0][0]))
+    else:
+        metrics.feedback_queue_depth.set(0)
 
 
 async def feedback_processor_loop(
@@ -128,6 +130,15 @@ async def feedback_processor_loop(
                     (settings.bandit_update_batch_size,),
                 )
                 if not rows:
+                    pending_rows = list(
+                        await conn.execute_fetchall(
+                            "SELECT COUNT(*) FROM feedback WHERE processed_at IS NULL"
+                        )
+                    )
+                    if pending_rows:
+                        metrics.feedback_queue_depth.set(float(pending_rows[0][0]))
+                    else:
+                        metrics.feedback_queue_depth.set(0)
                     continue
                 await _process_feedback_batch(conn, rows, bandit, embedder, settings)
         except asyncio.CancelledError:

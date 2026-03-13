@@ -104,6 +104,24 @@ def _resolve_log_batch(
     return batch
 
 
+def _update_routing_log_queue_depth(
+    queue: asyncio.Queue[tuple[RouteLogEntry, asyncio.Future[None] | None]],
+) -> None:
+    """Sync the queued-routing-log gauge to the current queue size."""
+    metrics.routing_log_queue_depth.set(float(queue.qsize()))
+
+
+def _resolve_route_template(request: Request) -> str:
+    """Return a normalized route label for Prometheus series."""
+    route = request.scope.get("route")
+    path = getattr(route, "path_format", None) or getattr(route, "path", None)
+    normalized = path if isinstance(path, str) else request.url.path
+    path_params = request.path_params
+    for key, value in path_params.items():
+        normalized = normalized.replace(str(value), f"{{{key}}}")
+    return normalized
+
+
 async def _persist_log_batch(
     app: FastAPI, batch: list[tuple[RouteLogEntry, asyncio.Future[None] | None]]
 ) -> None:
@@ -140,6 +158,7 @@ async def _routing_log_writer_loop(app: FastAPI) -> None:
     )
     while True:
         item = await queue.get()
+        _update_routing_log_queue_depth(queue)
         batch = _resolve_log_batch(item, queue)
         try:
             await _persist_log_batch(app, batch)
@@ -150,6 +169,7 @@ async def _routing_log_writer_loop(app: FastAPI) -> None:
         finally:
             for _item in batch:
                 queue.task_done()
+            _update_routing_log_queue_depth(queue)
 
 
 @asynccontextmanager
@@ -160,6 +180,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.inflight_requests = 0
     app.state.recent_routes = {}
     app.state.routing_log_queue = asyncio.Queue()
+    metrics.inflight_requests.set(0)
+    metrics.routing_log_queue_depth.set(0)
+    metrics.feedback_queue_depth.set(0)
     settings = _resolve_settings(app)
     app.state.settings = settings
     await run_migrations(settings)
@@ -237,30 +260,43 @@ def create_app() -> FastAPI:
         if getattr(request.app.state, "shutting_down", False):
             return JSONResponse({"detail": "Server shutting down"}, status_code=503)
         request_id = request.headers.get("X-Request-ID", str(uuid4()))
-        app.state.inflight_requests += 1
+        route_label = request.url.path
+        track_inflight = route_label != "/metrics"
+        if track_inflight:
+            app.state.inflight_requests += 1
+            metrics.inflight_requests.set(float(app.state.inflight_requests))
         start = perf_counter()
         status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
         try:
             response = await call_next(request)
             status_code = response.status_code
+            route_label = _resolve_route_template(request)
         except Exception:
             metrics.requests_total.labels(
                 method=request.method,
-                endpoint=request.url.path,
+                route=route_label,
                 status=str(status_code),
             ).inc()
-            metrics.request_latency_ms.observe((perf_counter() - start) * 1000)
-            app.state.inflight_requests -= 1
+            metrics.request_latency_ms.labels(
+                method=request.method,
+                route=route_label,
+            ).observe((perf_counter() - start) * 1000)
             raise
+        finally:
+            if track_inflight:
+                app.state.inflight_requests -= 1
+                metrics.inflight_requests.set(float(app.state.inflight_requests))
 
         metrics.requests_total.labels(
             method=request.method,
-            endpoint=request.url.path,
+            route=route_label,
             status=str(status_code),
         ).inc()
-        metrics.request_latency_ms.observe((perf_counter() - start) * 1000)
+        metrics.request_latency_ms.labels(
+            method=request.method,
+            route=route_label,
+        ).observe((perf_counter() - start) * 1000)
         response.headers["X-Request-ID"] = request_id
-        app.state.inflight_requests -= 1
         return response
 
     @app.get("/healthz")
@@ -343,12 +379,9 @@ def create_app() -> FastAPI:
             _remember_recent_route(request.app, entry)
             ack: asyncio.Future[None] = asyncio.get_running_loop().create_future()
             request.app.state.routing_log_queue.put_nowait((entry, ack))
+            _update_routing_log_queue_depth(request.app.state.routing_log_queue)
             with suppress(TimeoutError, RuntimeError):
                 await asyncio.wait_for(ack, timeout=_ROUTING_LOG_ACK_TIMEOUT_S)
-            metrics.routings_total.labels(
-                strategy=response.routing_strategy,
-                agent_id=response.primary.agent_id,
-            ).inc()
         return response
 
     @app.post("/feedback", response_model=FeedbackAck)
@@ -404,6 +437,8 @@ def create_app() -> FastAPI:
             )
             if pending_rows:
                 metrics.feedback_queue_depth.set(float(pending_rows[0][0]))
+            else:
+                metrics.feedback_queue_depth.set(0)
         return FeedbackAck(
             accepted=True,
             queued_for_processing=queued,
