@@ -4,19 +4,19 @@ This checklist tracks what remains to make this repo credibly support a `500 DAU
 
 ## 1. Publish the canonical playbook
 
-- [ ] Add a single playbook doc that defines each stage in terms of:
+- [x] Add a single playbook doc that defines each stage in terms of:
   - load model
   - bottleneck
   - architectural change
   - new measured limit
-- [ ] Include explicit DAU-to-RPS assumptions for each stage.
-- [ ] Include concurrency math using Little's Law (`L = lambda * W`) so the stage claims are tied to throughput and latency.
-- [ ] State the workload mix for each stage:
+- [x] Include explicit DAU-to-RPS assumptions for each stage.
+- [x] Include concurrency math using Little's Law (`L = lambda * W`) so the stage claims are tied to throughput and latency.
+- [x] State the workload mix for each stage:
   - route requests
   - feedback writes
   - background bandit updates
   - cache lookups
-- [ ] Define stage exit criteria and failure signals for each stage.
+- [x] Define stage exit criteria and failure signals for each stage.
 
 ## 2. Turn the current harness output into before/after evidence
 
