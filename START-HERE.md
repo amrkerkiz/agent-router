@@ -16,7 +16,7 @@ The service routes LLM task requests to the best agent via semantic similarity +
 
 **Tech stack:** Python 3.12 • FastAPI • SQLite/aiosqlite • fastembed (ONNX) • numpy • Prometheus metrics • structlog • Alembic migrations • uv.
 
-**Walmart network note:** `uv` uses the internal PyPI mirror configured in `[tool.uv]` in `pyproject.toml`. `pip` does **not** read `[tool.uv]`; when using `pip`, pass the Walmart mirror explicitly (for example with `--index-url` and `--trusted-host`). Do not pull from `ghcr.io`, `hub.docker.com`, or `huggingface.co` without the sysproxy env vars (`HTTP_PROXY=http://sysproxy.wal-mart.com:8080`).
+**Package index note:** `uv` and `pip` both default to public PyPI in this repo. If you build behind a private mirror or proxy, set `UV_INDEX_URL`, `PIP_INDEX_URL`, and any required proxy environment variables for your environment.
 
 **Shell note:** Unless a phase says otherwise, shell snippets are written in **bash-style syntax**. If you are operating from Windows/PowerShell, translate them to the PowerShell equivalent or run them inside a POSIX-compatible shell.
 

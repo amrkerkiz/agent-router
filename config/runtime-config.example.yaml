@@ -1,0 +1,11 @@
+# Deployment overrides. Local development uses PORT=3721 from .env.example;
+# container deployments typically expose the app on port 8080 instead.
+# This file is a reference example only. Copy these keys into your ConfigMap,
+# secret manager, or CI/CD environment variables; it is not auto-loaded.
+PORT: "8080"
+DB_PATH: "/data/agent-router.db"
+EMBED_PROVIDER: "mock"
+BANDIT_ALPHA: "0.2"
+# To use local ONNX embeddings instead of the mock provider:
+# EMBED_PROVIDER: "onnx_local"
+# EMBED_MODEL_PATH: "/opt/app/models/bge-small-en-v1.5"

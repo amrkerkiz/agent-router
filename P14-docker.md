@@ -20,22 +20,19 @@ Read `PROGRESS.md` – If Active Phase is P14, check your Todo tool and continue
 ## What you are building
 A shippable Docker image, docker-compose for local dev, a CI pipeline, and a README a new developer can follow from zero to running in under 10 minutes.
 
-**Dockerfile split:** P00 owns the **root `Dockerfile`** used for the main deployment/WCNP path on port 8080. This phase adds **`deploy/Dockerfile`** as a separate local-dev/CI image that runs on port 3721.
+**Dockerfile split:** P00 owns the **root `Dockerfile`** used for the primary container deployment path on port 8080. This phase adds **`deploy/Dockerfile`** as a separate local-dev/CI image that runs on port 3721.
 
 ### `deploy/Dockerfile`
 
-> **Walmart network note:** `ghcr.io` is an external registry that is blocked
-> on Walmart's network during `docker build`. Install `uv` via `pip`, but point
-> `pip` explicitly at the Walmart mirror — `pip` does **not** read
-> `pyproject.toml [tool.uv]`.
+> **Package index note:** install `uv` from the default package index. If your
+> environment requires a private mirror or proxy, pass the relevant
+> `PIP_INDEX_URL`, `PIP_TRUSTED_HOST`, and proxy variables during the build.
 
 ```dockerfile
 FROM python:3.12-slim
 WORKDIR /app
-# Install uv via pip using the Walmart mirror explicitly.
-ARG PIP_INDEX_URL=https://pypi.ci.artifacts.walmart.com/artifactory/api/pypi/external-pypi/simple
-ARG PIP_TRUSTED_HOST=pypi.ci.artifacts.walmart.com
-RUN python -m pip install --index-url ${PIP_INDEX_URL} --trusted-host ${PIP_TRUSTED_HOST} uv
+# Install uv from the default package index.
+RUN python -m pip install --no-cache-dir uv
 # Application code
 COPY pyproject.toml uv.lock ./
 COPY agent_router/ ./agent_router/
@@ -46,7 +43,7 @@ RUN uv sync --frozen --no-dev
 RUN mkdir -p /data
 VOLUME ["/data"]
 ENV DB_PATH=/data/agent-router.db
-# Local dev port (NB: production uses port 8080 via the root Dockerfile + kitt.yml)
+# Local dev port (NB: production uses port 8080 via the root Dockerfile and deployment manifest)
 EXPOSE 3721
 
 # gunicorn manages worker lifecycle; uvicorn workers handle async
@@ -91,10 +88,9 @@ services:
 
 ### `.github/workflows/ci.yml`
 
-> **CI network note:** the `uv sync` commands below assume a Walmart-internal
-> runner that can reach the internal mirror configured in `pyproject.toml [tool.uv]`.
-> If you run this workflow on public GitHub-hosted runners, override the index
-> URL to public PyPI (or a reachable mirror) instead of relying on the internal one.
+> **CI package index note:** the `uv sync` commands below assume the runner can
+> reach public PyPI. If your CI environment requires a mirror or proxy, set the
+> appropriate environment variables for that runner.
 ```yaml
 name: CI
 on:
@@ -187,9 +183,7 @@ docker-build:
 	docker build -f deploy/Dockerfile -t agent-router:local .
 
 download-model:
-	# Walmart network: route huggingface.co through the corporate sysproxy.
-	HTTPS_PROXY=http://sysproxy.wal-mart.com:8080 \
-	HTTP_PROXY=http://sysproxy.wal-mart.com:8080 \
+	# Set proxy or mirror environment variables here if your network requires them.
 	uv run python -c "\
 	import huggingface_hub; huggingface_hub.snapshot_download(\
 	repo_id='BAAI/bge-small-en-v1.5', local_dir='models/bge-small-en-v1.5')"

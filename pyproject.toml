@@ -40,10 +40,6 @@ dev = [
     "vulture>=2.11",
 ]
 
-[tool.uv]
-index-url = "https://pypi.ci.artifacts.walmart.com/artifactory/api/pypi/external-pypi/simple"
-allow-insecure-host = ["pypi.ci.artifacts.walmart.com"]
-
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
