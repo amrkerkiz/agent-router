@@ -1,7 +1,7 @@
 # Agent Router Progress
 
-Active Phase: P12 - Learning Loop Integration Test
-Last Commit: feat: production hardening with rate limiting, timeout, graceful shutdown
+Active Phase: P13 - Acceptance Test Suite
+Last Commit: test: add learning loop integration test (AC3, AC4, AC8)
 Active Stream: shared-base
 Branch: shared-base
 
@@ -19,7 +19,7 @@ Branch: shared-base
 - [x] P09 - Route Pipeline
 - [x] P10 - Feedback Processing
 - [x] P11 - Hardening
-- [ ] P12 - Learning Loop Integration Test
+- [x] P12 - Learning Loop Integration Test
 - [ ] P13 - Acceptance Test Suite
 - [ ] P14 - Docker, CI, and README
 - [ ] P15 - Eval Harness + HTML Report
