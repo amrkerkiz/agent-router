@@ -12,7 +12,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 from cashews import cache
-from fastapi import Body, FastAPI, HTTPException, Request, Response, status
+from fastapi import Body, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -22,6 +22,11 @@ from slowapi.util import get_remote_address
 from agent_router import metrics
 from agent_router.bandit import LinUCBBandit
 from agent_router.config import Settings, get_settings
+from agent_router.dashboard import (
+    build_dashboard_activity,
+    build_dashboard_summary,
+    build_scaling_evidence,
+)
 from agent_router.db import close_all_engines, get_db_conn, run_migrations
 from agent_router.embed import build_embedder, configure_cache
 from agent_router.feedback import feedback_processor_loop
@@ -34,12 +39,15 @@ from agent_router.router import (
 from agent_router.rules import RuleEngine
 from agent_router.schemas import (
     AgentUpsert,
+    DashboardActivityResponse,
+    DashboardSummary,
     FeedbackAck,
     FeedbackRequest,
     RouteRequest,
     RouteResponse,
     RuleType,
     RuleUpsert,
+    ScalingEvidenceResponse,
 )
 from agent_router.semantic import SemanticScorer
 
@@ -87,6 +95,40 @@ async def _cache_component_status(settings: Settings) -> dict[str, str]:
     except Exception:
         component["status"] = "error"
     return component
+
+
+async def _build_ready_payload(request: Request) -> tuple[dict[str, Any], int]:
+    """Return the readiness payload and its matching HTTP status code."""
+    is_ready = bool(getattr(request.app.state, "ready", False))
+    embed_provider = getattr(
+        getattr(request.app.state, "settings", None), "embed_provider", "unknown"
+    )
+    settings: Settings | None = getattr(request.app.state, "settings", None)
+    embedding_status = "ok" if is_ready else "starting"
+    database_component = (
+        await _database_component_status(settings)
+        if is_ready and settings is not None
+        else {"backend": "unknown", "status": "starting"}
+    )
+    cache_component = (
+        await _cache_component_status(settings)
+        if is_ready and settings is not None
+        else {"backend": "unknown", "status": "starting"}
+    )
+    components: dict[str, Any] = {
+        "embedding": {"provider": embed_provider, "status": embedding_status},
+        "database": database_component,
+        "cache": cache_component,
+    }
+    if not is_ready:
+        overall = "starting"
+    elif database_component["status"] != "ok" or cache_component["status"] != "ok":
+        overall = "error"
+    else:
+        overall = "ok"
+    payload = {"status": overall, "components": components}
+    status_code = status.HTTP_200_OK if overall == "ok" else status.HTTP_503_SERVICE_UNAVAILABLE
+    return payload, status_code
 
 
 def _resolve_log_batch(
@@ -309,39 +351,8 @@ def create_app() -> FastAPI:
     @app.get("/readyz")
     async def readyz(request: Request) -> JSONResponse:
         """Report readiness with component status breakdown."""
-        is_ready = bool(getattr(request.app.state, "ready", False))
-        embed_provider = getattr(
-            getattr(request.app.state, "settings", None), "embed_provider", "unknown"
-        )
-        settings: Settings | None = getattr(request.app.state, "settings", None)
-        embedding_status = "ok" if is_ready else "starting"
-        database_component = (
-            await _database_component_status(settings)
-            if is_ready and settings is not None
-            else {"backend": "unknown", "status": "starting"}
-        )
-        cache_component = (
-            await _cache_component_status(settings)
-            if is_ready and settings is not None
-            else {"backend": "unknown", "status": "starting"}
-        )
-        components: dict[str, Any] = {
-            "embedding": {"provider": embed_provider, "status": embedding_status},
-            "database": database_component,
-            "cache": cache_component,
-        }
-        if not is_ready:
-            overall = "starting"
-        elif database_component["status"] != "ok" or cache_component["status"] != "ok":
-            overall = "error"
-        else:
-            overall = "ok"
-        return JSONResponse(
-            {"status": overall, "components": components},
-            status_code=(
-                status.HTTP_200_OK if overall == "ok" else status.HTTP_503_SERVICE_UNAVAILABLE
-            ),
-        )
+        payload, status_code = await _build_ready_payload(request)
+        return JSONResponse(payload, status_code=status_code)
 
     @app.post("/route", response_model=RouteResponse)
     @limiter.limit(
@@ -446,6 +457,35 @@ def create_app() -> FastAPI:
             queued_for_processing=queued,
             request_id=payload.request_id,
         )
+
+    @app.get("/dashboard/summary", response_model=DashboardSummary)
+    async def dashboard_summary(request: Request) -> DashboardSummary:
+        """Return a frontend-friendly operational summary."""
+        ready_payload, _status_code = await _build_ready_payload(request)
+        settings: Settings = request.app.state.settings
+        components = cast(dict[str, Any], ready_payload["components"])
+        return await build_dashboard_summary(
+            settings,
+            liveness_status="alive",
+            readiness_status=cast(str, ready_payload["status"]),
+            components=components,
+            embed_provider=cast(str, components["embedding"]["provider"]),
+        )
+
+    @app.get("/dashboard/activity", response_model=DashboardActivityResponse)
+    async def dashboard_activity(
+        request: Request,
+        limit: int = Query(default=10, ge=1, le=50),
+    ) -> DashboardActivityResponse:
+        """Return recent routing activity for dashboard rendering."""
+        settings: Settings = request.app.state.settings
+        return await build_dashboard_activity(settings, limit)
+
+    @app.get("/dashboard/scaling", response_model=ScalingEvidenceResponse)
+    async def dashboard_scaling(request: Request) -> ScalingEvidenceResponse:
+        """Return curated scaling evidence with freshness metadata."""
+        settings: Settings = request.app.state.settings
+        return await build_scaling_evidence(settings)
 
     @app.get("/agents")
     async def list_agents(request: Request) -> list[dict[str, Any]]:

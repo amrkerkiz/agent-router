@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     bandit_update_interval_s: float = 5.0
     bandit_update_batch_size: int = 50
     graceful_shutdown_timeout_s: float = 5.0
+    scaling_data_root: Path = Path(".")
+    scaling_stale_after_hours: int = 168
 
     @model_validator(mode="after")
     def validate_route_alpha_weights(self) -> Settings:
@@ -58,6 +60,13 @@ class Settings(BaseSettings):
         """Ensure the projection dimension is large enough for JL projection."""
         if self.bandit_projection_dim < 8:
             raise ValueError("bandit_projection_dim must be >= 8")
+        return self
+
+    @model_validator(mode="after")
+    def validate_scaling_staleness(self) -> Settings:
+        """Ensure scaling evidence staleness uses a positive threshold."""
+        if self.scaling_stale_after_hours <= 0:
+            raise ValueError("scaling_stale_after_hours must be > 0")
         return self
 
     @model_validator(mode="after")

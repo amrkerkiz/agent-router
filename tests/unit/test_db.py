@@ -85,3 +85,23 @@ async def test_given_db_path_when_get_db_conn_called_then_returns_connection(
         assert conn is not None
         row = await conn.execute_fetchone("SELECT 1")
         assert row == (1,)
+
+
+async def test_given_routing_log_table_when_schema_inspected_then_hybrid_columns_exist(
+    tmp_db_path: Path,
+) -> None:
+    await run_migrations(tmp_db_path)
+    async with (
+        aiosqlite.connect(tmp_db_path) as conn,
+        conn.execute("PRAGMA table_info(routing_log)") as cur,
+    ):
+        cols = {row[1] async for row in cur}
+    for expected in {
+        "complexity_score",
+        "complexity_tier",
+        "task_family",
+        "assigned_model",
+        "assigned_provider",
+        "assigned_reasoning_level",
+    }:
+        assert expected in cols

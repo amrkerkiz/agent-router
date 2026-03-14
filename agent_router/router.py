@@ -15,15 +15,20 @@ from agent_router.combiner import combine
 from agent_router.config import Settings
 from agent_router.db import DatabaseConnection
 from agent_router.embed import CachedEmbedder
+from agent_router.hybrid import TaskAnalysis, analyse_task
 from agent_router.rules import RuleEngine
 from agent_router.schemas import (
     AgentRecommendation,
     AgentScores,
+    ComplexityTier,
+    ModelProvider,
+    ReasoningLevel,
     RouteContext,
     RouteRequest,
     RouteResponse,
     RoutingStrategy,
     RuleEffect,
+    TaskFamily,
 )
 from agent_router.semantic import SemanticScorer
 
@@ -34,6 +39,7 @@ _FALLBACK_AGENT = AgentRecommendation(
     reasoning="No agents registered.",
 )
 _ROUTE_CACHE_NAMESPACE_KEY = "route-cache:catalog-namespace"
+_ROUTE_CACHE_SCHEMA_VERSION = "v2"
 
 
 @dataclass(frozen=True)
@@ -48,6 +54,12 @@ class RouteLogEntry:
     latency_ms: float
     created_at: str
     alternatives: list[AgentRecommendation]
+    task_family: TaskFamily
+    complexity_score: float
+    complexity_tier: ComplexityTier
+    assigned_model: str
+    assigned_provider: ModelProvider
+    assigned_reasoning_level: ReasoningLevel | None
 
 
 def _serialise_context(context: RouteContext | None) -> str:
@@ -117,13 +129,13 @@ class RoutingEngine:
         """Return the shared cache namespace used to isolate route-cache generations."""
         namespace = await cache.get(_ROUTE_CACHE_NAMESPACE_KEY, default=None)
         if namespace is None:
-            namespace = str(uuid4())
+            namespace = f"{_ROUTE_CACHE_SCHEMA_VERSION}:{uuid4()}"
             await cache.set(_ROUTE_CACHE_NAMESPACE_KEY, namespace)
         return str(namespace)
 
     async def invalidate_route_cache(self) -> None:
         """Advance the shared route-cache namespace after catalog or rule changes."""
-        await cache.set(_ROUTE_CACHE_NAMESPACE_KEY, str(uuid4()))
+        await cache.set(_ROUTE_CACHE_NAMESPACE_KEY, f"{_ROUTE_CACHE_SCHEMA_VERSION}:{uuid4()}")
 
     async def _get_cached(self, key: str, ttl: float) -> RouteResponse | None:
         """Return a cached response if still valid, otherwise None."""
@@ -144,6 +156,10 @@ class RoutingEngine:
                 cache_hit=True,
                 primary=cached_response.primary,
                 alternatives=cached_response.alternatives,
+                task_profile=cached_response.task_profile,
+                complexity=cached_response.complexity,
+                model_assignment=cached_response.model_assignment,
+                decomposition=cached_response.decomposition,
             )
         metrics.route_cache_lookups_total.labels(result="miss").inc()
         return None
@@ -243,6 +259,7 @@ class RoutingEngine:
         key: str,
         ttl: float,
         record_metrics: bool,
+        analysis: TaskAnalysis,
     ) -> RouteResponse:
         """Short-circuit and return an exclusive rule response."""
         primary_id = matched_agents[0] if matched_agents else "unknown"
@@ -256,6 +273,10 @@ class RoutingEngine:
                 reasoning="Exclusive rule match.",
             ),
             alternatives=[],
+            task_profile=analysis.task_profile,
+            complexity=analysis.complexity,
+            model_assignment=analysis.model_assignment,
+            decomposition=analysis.decomposition,
         )
         if ttl > 0:
             await cache.set(key, response.model_dump(mode="json"), expire=ttl)
@@ -281,6 +302,7 @@ class RoutingEngine:
 
         request_id = str(uuid4())
         agent_ids = list(self._agent_map.keys())
+        analysis = analyse_task(payload.task)
         matched_agents, rule_effect = self._rule_engine.evaluate(payload.task, payload.context)
 
         if rule_effect == RuleEffect.exclusive:
@@ -290,6 +312,7 @@ class RoutingEngine:
                 key=key,
                 ttl=ttl,
                 record_metrics=record_routing_metrics,
+                analysis=analysis,
             )
 
         if not agent_ids:
@@ -298,6 +321,10 @@ class RoutingEngine:
                 routing_strategy=RoutingStrategy.combined,
                 primary=_FALLBACK_AGENT,
                 alternatives=[],
+                task_profile=analysis.task_profile,
+                complexity=analysis.complexity,
+                model_assignment=analysis.model_assignment,
+                decomposition=analysis.decomposition,
             )
 
         task_vec = await self._embedder.embed(payload.task)
@@ -330,6 +357,10 @@ class RoutingEngine:
             routing_strategy=str(strategy),
             primary=primary_rec,
             alternatives=alternatives,
+            task_profile=analysis.task_profile,
+            complexity=analysis.complexity,
+            model_assignment=analysis.model_assignment,
+            decomposition=analysis.decomposition,
         )
         if record_routing_metrics:
             metrics.routings_total.labels(
@@ -359,6 +390,12 @@ def build_route_log_entry(
         latency_ms=latency_ms,
         created_at=created_at,
         alternatives=response.alternatives,
+        task_family=response.task_profile.family,
+        complexity_score=response.complexity.score,
+        complexity_tier=response.complexity.tier,
+        assigned_model=response.model_assignment.model_id,
+        assigned_provider=response.model_assignment.provider,
+        assigned_reasoning_level=response.model_assignment.reasoning_level,
     )
 
 
@@ -370,8 +407,10 @@ async def persist_routing_log(
     routing_log_id = str(uuid4())
     await conn.execute(
         """INSERT INTO routing_log
-           (id, request_id, task, chosen_agent_id, strategy, confidence, latency_ms, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           (id, request_id, task, chosen_agent_id, strategy, confidence, latency_ms, created_at,
+            complexity_score, complexity_tier, task_family, assigned_model, assigned_provider,
+            assigned_reasoning_level)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(request_id) DO NOTHING""",
         (
             routing_log_id,
@@ -382,6 +421,14 @@ async def persist_routing_log(
             entry.confidence,
             entry.latency_ms,
             entry.created_at,
+            entry.complexity_score,
+            str(entry.complexity_tier),
+            str(entry.task_family),
+            entry.assigned_model,
+            str(entry.assigned_provider),
+            str(entry.assigned_reasoning_level)
+            if entry.assigned_reasoning_level is not None
+            else None,
         ),
     )
     for rank, alternative in enumerate(entry.alternatives, start=2):

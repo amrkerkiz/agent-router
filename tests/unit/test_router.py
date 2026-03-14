@@ -77,6 +77,10 @@ async def test_given_agents_registered_when_route_called_then_returns_decision(
     assert "primary" in body
     assert "alternatives" in body
     assert "routing_strategy" in body
+    assert body["task_profile"]["family"] == "coding"
+    assert "complexity" in body
+    assert "model_assignment" in body
+    assert "decomposition" in body
 
 
 async def test_given_same_task_repeated_when_routed_then_second_is_cache_hit(
@@ -92,6 +96,7 @@ async def test_given_same_task_repeated_when_routed_then_second_is_cache_hit(
     assert r2.status_code == 200
     assert r2.json()["cache_hit"] is True
     assert r2.json()["routing_strategy"] == "cache_hit"
+    assert "model_assignment" in r2.json()
     assert after > before
 
 
@@ -238,6 +243,38 @@ async def test_given_route_logged_when_persisted_then_alternatives_are_written(
     ):
         row = await cur.fetchone()
         assert row is not None and row[0] >= 1
+
+
+async def test_given_route_logged_when_persisted_then_hybrid_metadata_is_written(
+    routed_client: AsyncClient,
+    tmp_db_path: Path,
+) -> None:
+    response = await routed_client.post(
+        "/route",
+        json={"task": "Analyze the API schema, compare options, and recommend a migration plan."},
+    )
+    request_id = response.json()["request_id"]
+    row: tuple[object, ...] | None = None
+    for _ in range(20):
+        async with (
+            aiosqlite.connect(tmp_db_path) as conn,
+            conn.execute(
+                "SELECT complexity_score, complexity_tier, task_family, assigned_model, "
+                "assigned_provider, assigned_reasoning_level "
+                "FROM routing_log WHERE request_id = ?",
+                (request_id,),
+            ) as cur,
+        ):
+            row = await cur.fetchone()
+        if row is not None:
+            break
+        await asyncio.sleep(0.05)
+    assert row is not None
+    assert row[0] is not None
+    assert row[1] in {"standard", "complex", "expert"}
+    assert row[2] == "reasoning"
+    assert row[3] == "chatgpt-5.4"
+    assert row[4] == "openai"
 
 
 async def test_given_task_over_limit_when_routed_then_422(

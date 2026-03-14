@@ -3,11 +3,19 @@ from pydantic import ValidationError
 
 from agent_router.schemas import (
     AgentRecommendation,
+    ComplexityAssessment,
+    ComplexityTier,
     FeedbackRequest,
+    ModelAssignment,
+    ModelProvider,
     OutcomeEnum,
+    ReasoningLevel,
     RouteOptions,
     RouteRequest,
     RoutingStrategy,
+    TaskDecomposition,
+    TaskFamily,
+    TaskProfile,
 )
 
 
@@ -88,3 +96,36 @@ def test_routing_strategy_enum_contains_all_six_values() -> None:
         "combined",
         "cache_hit",
     }
+
+
+def test_task_family_enum_contains_expected_values() -> None:
+    values = {family.value for family in TaskFamily}
+    assert values == {"general", "reasoning", "coding"}
+
+
+def test_given_valid_complexity_when_building_assessment_then_succeeds() -> None:
+    assessment = ComplexityAssessment(score=0.6, tier=ComplexityTier.complex, signals=["technical"])
+    assert assessment.tier == ComplexityTier.complex
+
+
+def test_given_reasoning_model_assignment_when_built_then_reasoning_level_is_preserved() -> None:
+    assignment = ModelAssignment(
+        model_id="chatgpt-5.4",
+        provider=ModelProvider.openai,
+        reasoning_level=ReasoningLevel.medium,
+        advisory=True,
+        rationale="reasoning task with complex complexity.",
+        task_family=TaskFamily.reasoning,
+    )
+    assert assignment.reasoning_level == ReasoningLevel.medium
+
+
+def test_given_task_decomposition_when_subtasks_provided_then_succeeds() -> None:
+    decomposition = TaskDecomposition(multi_step=True, subtasks=["Collect data", "Write summary"])
+    assert decomposition.multi_step is True
+    assert decomposition.subtasks[0] == "Collect data"
+
+
+def test_given_task_profile_when_created_then_signals_are_retained() -> None:
+    profile = TaskProfile(family=TaskFamily.coding, signals=["coding_keywords", "filename"])
+    assert profile.signals == ["coding_keywords", "filename"]

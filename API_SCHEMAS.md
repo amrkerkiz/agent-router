@@ -1,4 +1,17 @@
-# Agent Router — API Schemas
+# Agent Router - API Schemas
+
+## Overview
+
+The service still routes tasks to agents, but `POST /route` now also returns a hybrid compatibility layer for frontend use:
+
+- `task_profile`
+- `complexity`
+- `model_assignment`
+- `decomposition`
+
+Model assignment is advisory only. The chosen agent remains the execution truth.
+
+---
 
 ## Endpoints
 
@@ -11,13 +24,14 @@
 ---
 
 ### `GET /readyz`
-**Response** `200` (ready) or `503` (starting)
+**Response** `200` or `503`
 ```json
 {
-  "status": "ok" | "starting",
+  "status": "ok" | "starting" | "error",
   "components": {
-    "embedding": { "provider": "mock" | "onnx_local", "status": "ok" },
-    "database":  { "status": "ok" }
+    "embedding": { "provider": "mock" | "onnx_local", "status": "ok" | "starting" },
+    "database":  { "backend": "sqlite+aiosqlite" | "postgresql+asyncpg", "status": "ok" | "starting" | "error" },
+    "cache":     { "backend": "mem" | "redis", "status": "ok" | "starting" | "error" }
   }
 }
 ```
@@ -25,20 +39,20 @@
 ---
 
 ### `POST /route`
-Rate-limited (configurable RPS).
+Rate-limited.
 
 **Request body**
 ```json
 {
-  "task": "string (1–8192 chars, required)",
+  "task": "string (1-8192 chars, required)",
   "context": {
-    "user_id":    "string | null",
+    "user_id": "string | null",
     "session_id": "string | null",
-    "metadata":   "object | null",
-    "tags":       ["string"]
+    "metadata": "object | null",
+    "tags": ["string"]
   },
   "options": {
-    "top_k":   3,
+    "top_k": 3,
     "dry_run": false
   }
 }
@@ -47,30 +61,54 @@ Rate-limited (configurable RPS).
 **Response** `200`
 ```json
 {
-  "request_id":       "uuid",
+  "request_id": "uuid",
   "routing_strategy": "combined" | "semantic_only" | "bandit_only" | "rule_exclusive" | "rule_prepend" | "cache_hit",
-  "cache_hit":        false,
+  "cache_hit": false,
   "primary": {
-    "agent_id":   "string",
+    "agent_id": "string",
     "agent_name": "string",
     "confidence": 0.0,
-    "reasoning":  "string",
+    "reasoning": "string",
     "scores": {
-      "rule":     null,
+      "rule": null,
       "semantic": null,
-      "bandit":   null,
+      "bandit": null,
       "combined": null
     }
   },
-  "alternatives": []
+  "alternatives": [],
+  "task_profile": {
+    "family": "general" | "reasoning" | "coding",
+    "signals": ["string"]
+  },
+  "complexity": {
+    "score": 0.0,
+    "tier": "simple" | "standard" | "complex" | "expert",
+    "signals": ["string"]
+  },
+  "model_assignment": {
+    "model_id": "claude-haiku-4.6" | "claude-sonnet-4.6" | "claude-opus-4.6" | "chatgpt-5.4" | "chatgpt-5.3-codex",
+    "provider": "anthropic" | "openai",
+    "reasoning_level": null | "low" | "medium" | "high",
+    "advisory": true,
+    "rationale": "string",
+    "task_family": "general" | "reasoning" | "coding"
+  },
+  "decomposition": {
+    "multi_step": false,
+    "subtasks": ["string"]
+  }
 }
 ```
 
-`alternatives` contains up to `top_k - 1` entries with the same shape as `primary`.
+**Notes**
+- Existing route fields are preserved for backward compatibility.
+- `dry_run: true` still skips persistence and routing metrics.
+- Cache-hit responses return the same hybrid fields as non-cached responses.
 
 **Errors**
-- `429` — rate limit exceeded
-- `504` — routing pipeline timed out
+- `429` - rate limit exceeded
+- `504` - routing timed out
 
 ---
 
@@ -78,28 +116,125 @@ Rate-limited (configurable RPS).
 **Request body**
 ```json
 {
-  "request_id":    "uuid (from /route response)",
-  "agent_id":      "string",
-  "outcome":       "success" | "failure" | "escalated" | "skipped",
-  "latency_ms":    null,
+  "request_id": "uuid",
+  "agent_id": "string",
+  "outcome": "success" | "failure" | "escalated" | "skipped",
+  "latency_ms": null,
   "quality_score": null
 }
 ```
 
-`quality_score` must be `null` or a float in `[0.0, 1.0]`.
-
 **Response** `200`
 ```json
 {
-  "accepted":              true,
+  "accepted": true,
   "queued_for_processing": true,
-  "request_id":            "uuid"
+  "request_id": "uuid"
 }
 ```
 
 **Errors**
-- `404` — unknown `request_id`
-- `410` — routing log entry is too old (staleness window is server-configured)
+- `404` - unknown `request_id`
+- `410` - stale routing log entry
+
+---
+
+### `GET /dashboard/summary`
+Frontend-friendly operational snapshot.
+
+**Response** `200`
+```json
+{
+  "service_status": "alive" | "starting" | "degraded",
+  "liveness_status": "alive",
+  "readiness_status": "ok" | "starting" | "error",
+  "components": {
+    "embedding": { "provider": "mock" | "onnx_local", "status": "ok" | "starting" },
+    "database": { "backend": "sqlite+aiosqlite", "status": "ok" | "error" },
+    "cache": { "backend": "mem", "status": "ok" | "error" }
+  },
+  "embed_provider": "mock" | "onnx_local",
+  "throughput": {
+    "routes_last_minute": 0,
+    "routes_last_five_minutes": 0
+  },
+  "latency_ms": {
+    "avg": null,
+    "p95": null
+  },
+  "cache": {
+    "route_cache_hit_rate": null,
+    "route_cache_hits_total": 0,
+    "route_cache_lookups_total": 0
+  },
+  "feedback_queue_depth": 0,
+  "most_common_routing_strategy": null,
+  "top_advisory_model": null,
+  "last_updated": "ISO-8601 timestamp"
+}
+```
+
+---
+
+### `GET /dashboard/activity`
+Query param: `limit` in `1..50`, default `10`.
+
+**Response** `200`
+```json
+{
+  "total": 1,
+  "items": [
+    {
+      "request_id": "uuid",
+      "task_preview": "string",
+      "chosen_agent_id": "string",
+      "chosen_agent_name": "string",
+      "confidence": 0.82,
+      "routing_strategy": "combined",
+      "task_family": "coding",
+      "complexity_tier": "complex",
+      "complexity_score": 0.66,
+      "assigned_model": "chatgpt-5.3-codex",
+      "assigned_provider": "openai",
+      "assigned_reasoning_level": "medium",
+      "created_at": "ISO-8601 timestamp",
+      "alternatives": [
+        {
+          "agent_id": "string",
+          "agent_name": "string",
+          "confidence": 0.51,
+          "rank": 2
+        }
+      ]
+    }
+  ]
+}
+```
+
+---
+
+### `GET /dashboard/scaling`
+Curated scaling evidence backed by checked-in summary artifacts.
+
+**Response** `200`
+```json
+{
+  "status": "ok" | "partial" | "stale" | "missing",
+  "last_updated": "ISO-8601 timestamp",
+  "items": [
+    {
+      "id": "throughput-mock",
+      "title": "string",
+      "status": "ok" | "stale" | "missing",
+      "source_file": "load_ramp_summary.json",
+      "timestamp": "ISO-8601 timestamp | null",
+      "stale": false,
+      "interpretation": "string",
+      "summary": {}
+    }
+  ]
+}
+```
 
 ---
 
@@ -108,10 +243,10 @@ Rate-limited (configurable RPS).
 ```json
 [
   {
-    "agent_id":       "string",
-    "name":           "string",
-    "description":    "string",
-    "tags":           ["string"],
+    "agent_id": "string",
+    "name": "string",
+    "description": "string",
+    "tags": ["string"],
     "anchor_phrases": ["string"]
   }
 ]
@@ -120,22 +255,29 @@ Rate-limited (configurable RPS).
 ---
 
 ### `GET /agents/{agent_id}`
-**Response** `200` — same shape as a single element from `GET /agents`.
+**Response** `200`
+```json
+{
+  "agent_id": "string",
+  "name": "string",
+  "description": "string",
+  "tags": ["string"],
+  "anchor_phrases": ["string"]
+}
+```
 
 **Errors**
-- `404` — agent not found
+- `404` - agent not found
 
 ---
 
 ### `PUT /agents/{agent_id}`
-Creates if not exists; updates if exists. Triggers background anchor re-embedding.
-
 **Request body**
 ```json
 {
-  "name":           "string",
-  "description":    "string",
-  "tags":           ["string"],
+  "name": "string",
+  "description": "string",
+  "tags": ["string"],
   "anchor_phrases": ["string"]
 }
 ```
@@ -148,8 +290,6 @@ Creates if not exists; updates if exists. Triggers background anchor re-embeddin
 ---
 
 ### `DELETE /agents/{agent_id}`
-Removes agent from DB, bandit state, rule set, and in-memory routing state.
-
 **Response** `200`
 ```json
 { "deleted_agent_id": "string" }
@@ -162,12 +302,12 @@ Removes agent from DB, bandit state, rule set, and in-memory routing state.
 ```json
 [
   {
-    "id":        "uuid",
+    "id": "uuid",
     "rule_type": "keyword_match" | "regex_match" | "metadata_equals" | "tag_any" | "always",
-    "effect":    "exclusive" | "prepend",
-    "agent_id":  "string",
-    "pattern":   "string | null",
-    "priority":  10
+    "effect": "exclusive" | "prepend",
+    "agent_id": "string",
+    "pattern": "string | null",
+    "priority": 10
   }
 ]
 ```
@@ -179,14 +319,12 @@ Removes agent from DB, bandit state, rule set, and in-memory routing state.
 ```json
 {
   "rule_type": "keyword_match" | "regex_match" | "metadata_equals" | "tag_any" | "always",
-  "effect":    "exclusive" | "prepend",
-  "agent_id":  "string",
-  "pattern":   "string | null",
-  "priority":  10
+  "effect": "exclusive" | "prepend",
+  "agent_id": "string",
+  "pattern": "string | null",
+  "priority": 10
 }
 ```
-
-`pattern` is required (and validated as a valid regex) when `rule_type` is `regex_match`.
 
 **Response** `200`
 ```json
@@ -194,12 +332,12 @@ Removes agent from DB, bandit state, rule set, and in-memory routing state.
 ```
 
 **Errors**
-- `422` — `regex_match` rule with missing or invalid pattern
+- `422` - invalid regex rule
 
 ---
 
 ### `GET /metrics`
-Prometheus text format (`text/plain; version=0.0.4`). Not intended for frontend consumption.
+Prometheus text format.
 
 ---
 
@@ -208,16 +346,37 @@ Prometheus text format (`text/plain; version=0.0.4`). Not intended for frontend 
 | Enum | Values |
 |---|---|
 | `RoutingStrategy` | `combined`, `semantic_only`, `bandit_only`, `rule_exclusive`, `rule_prepend`, `cache_hit` |
+| `TaskFamily` | `general`, `reasoning`, `coding` |
+| `ComplexityTier` | `simple`, `standard`, `complex`, `expert` |
+| `ReasoningLevel` | `low`, `medium`, `high` |
+| `ModelProvider` | `anthropic`, `openai` |
 | `RuleType` | `keyword_match`, `regex_match`, `metadata_equals`, `tag_any`, `always` |
 | `RuleEffect` | `exclusive`, `prepend` |
 | `OutcomeEnum` | `success`, `failure`, `escalated`, `skipped` |
 
 ---
 
-## Notes
+## Advisory Model Registry
 
-- **No authentication** is enforced on any endpoint.
-- `dry_run: true` on `POST /route` runs scoring but skips DB write and metric emission — useful for UI preview flows.
-- `top_k` (range `1–10`, default `3`) controls how many alternatives are returned alongside the primary recommendation.
-- `context.metadata` (free-form key-value object) and `context.tags` (string array) influence routing when `metadata_equals` or `tag_any` rules are configured on the server.
-- `GET /agents/rules` flattens multi-agent rules to a single `agent_id` (the first entry). The DB supports multiple agent IDs per rule but the API currently surfaces only one.
+| Task Family | Complexity | Advisory Model | Reasoning Level |
+|---|---|---|---|
+| `coding` | `simple` | `claude-haiku-4.6` | `null` |
+| `coding` | `standard` | `chatgpt-5.3-codex` | `low` |
+| `coding` | `complex` | `chatgpt-5.3-codex` | `medium` |
+| `coding` | `expert` | `chatgpt-5.3-codex` | `high` |
+| `reasoning` | `simple` | `claude-sonnet-4.6` | `null` |
+| `reasoning` | `standard` | `chatgpt-5.4` | `low` |
+| `reasoning` | `complex` | `chatgpt-5.4` | `medium` |
+| `reasoning` | `expert` | `chatgpt-5.4` | `high` |
+| `general` | `simple` | `claude-haiku-4.6` | `null` |
+| `general` | `standard` | `claude-sonnet-4.6` | `null` |
+| `general` | `complex` | `claude-sonnet-4.6` | `null` |
+| `general` | `expert` | `claude-opus-4.6` | `null` |
+
+---
+
+## Compatibility Notes
+
+- `POST /route` remains backward compatible for clients that only read agent-routing fields.
+- The advisory model fields do not trigger provider calls.
+- `GET /dashboard/*` endpoints are intended for frontend consumption; `GET /metrics` remains the raw Prometheus surface.

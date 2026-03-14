@@ -123,3 +123,54 @@ async def test_given_get_rules_when_called_then_returns_list(
     response = await client.get("/agents/rules")
     assert response.status_code == 200
     assert isinstance(response.json(), list)
+
+
+async def test_given_dashboard_summary_when_called_then_returns_frontend_friendly_payload(
+    client: AsyncClient,
+) -> None:
+    await client.put(
+        "/agents/example-agent",
+        json={
+            "name": "Example",
+            "description": "Example agent",
+            "tags": [],
+            "anchor_phrases": ["example"],
+        },
+    )
+    await client.post("/route", json={"task": "Explain the tradeoffs and recommend a plan."})
+    response = await client.get("/dashboard/summary")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["liveness_status"] == "alive"
+    assert "throughput" in body
+    assert "cache" in body
+
+
+async def test_given_recent_routes_when_dashboard_activity_called_then_returns_items(
+    client: AsyncClient,
+) -> None:
+    await client.put(
+        "/agents/example-agent",
+        json={
+            "name": "Example",
+            "description": "Example agent",
+            "tags": [],
+            "anchor_phrases": ["example"],
+        },
+    )
+    await client.post("/route", json={"task": "Debug server.py and add a test."})
+    response = await client.get("/dashboard/activity?limit=5")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] >= 1
+    assert "assigned_model" in body["items"][0]
+
+
+async def test_given_scaling_artifacts_when_dashboard_scaling_called_then_returns_items(
+    client: AsyncClient,
+) -> None:
+    response = await client.get("/dashboard/scaling")
+    assert response.status_code == 200
+    body = response.json()
+    assert "items" in body
+    assert len(body["items"]) >= 1

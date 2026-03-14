@@ -78,3 +78,8 @@ def test_get_settings_returns_cached_instance() -> None:
     first = get_settings()
     second = get_settings()
     assert first is second
+
+
+def test_given_non_positive_scaling_staleness_when_building_settings_then_raises() -> None:
+    with pytest.raises(ValidationError):
+        Settings(embed_provider="mock", scaling_stale_after_hours=0)
