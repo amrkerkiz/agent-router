@@ -9,15 +9,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.util
+import json
 import sys
 import types
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+_RESULTS_DIR = REPO_ROOT / "simulations" / "results"
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -241,6 +244,42 @@ def _proof_succeeds(results: list[ScenarioResult]) -> bool:
     return post_fix.pass_threshold and post_fix.naive_avg_inferior_to_central
 
 
+def _write_results_json(
+    results: list[ScenarioResult],
+    *,
+    passed: bool,
+    alpha: float,
+    events: int,
+    seed: int,
+) -> None:
+    data: dict = {
+        "simulation": "stage2_bandit_divergence",
+        "passed": passed,
+        "timestamp": datetime.now(UTC).isoformat(),
+        "config": {"events": events, "alpha": alpha, "seed": seed},
+        "scenarios": [
+            {
+                "name": r.scenario_name,
+                "max_l2_worker_a_to_central": round(r.max_l2_worker_a_to_central, 6),
+                "max_l2_worker_b_to_central": round(r.max_l2_worker_b_to_central, 6),
+                "max_l2_naive_avg_to_central": round(r.max_l2_naive_avg_to_central, 6),
+                "pass_threshold_met": r.pass_threshold,
+                "naive_avg_inferior_to_central": r.naive_avg_inferior_to_central,
+            }
+            for r in results
+        ],
+    }
+    out = _RESULTS_DIR / "stage2_bandit_divergence.json"
+    if out.exists():
+        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+        out = out.with_name(f"{out.stem}_{ts}{out.suffix}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.write("\n")
+    print(f"Results written to {out}")
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--events", type=int, default=DEFAULT_EVENTS)
@@ -252,8 +291,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     results = run_all_scenarios(alpha=args.alpha, events=args.events, seed=args.seed)
+    passed = _proof_succeeds(results)
+    _write_results_json(
+        results, passed=passed, alpha=args.alpha, events=args.events, seed=args.seed
+    )
     print(_render_results(results, alpha=args.alpha, events=args.events, seed=args.seed))
-    if _proof_succeeds(results):
+    if passed:
         print(
             "\nPASS: post-fix divergence exceeds the proof threshold; "
             "centralized bandit state is needed."

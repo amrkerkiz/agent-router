@@ -1,0 +1,28 @@
+{
+  "config": {
+    "alpha": 0.25,
+    "events": 500,
+    "seed": 20260310
+  },
+  "passed": true,
+  "scenarios": [
+    {
+      "max_l2_naive_avg_to_central": 0.031174,
+      "max_l2_worker_a_to_central": 0.635705,
+      "max_l2_worker_b_to_central": 1.950956,
+      "naive_avg_inferior_to_central": true,
+      "name": "state_fixed_agent_identity_vectors",
+      "pass_threshold_met": true
+    },
+    {
+      "max_l2_naive_avg_to_central": 0.805471,
+      "max_l2_worker_a_to_central": 3.892345,
+      "max_l2_worker_b_to_central": 3.222815,
+      "naive_avg_inferior_to_central": true,
+      "name": "post_fix_task_conditional_vectors",
+      "pass_threshold_met": true
+    }
+  ],
+  "simulation": "stage2_bandit_divergence",
+  "timestamp": "2026-03-14T00:07:15.093107+00:00"
+}

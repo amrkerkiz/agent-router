@@ -21,9 +21,11 @@ Pass criterion:
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -32,6 +34,8 @@ import numpy.typing as npt
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from agent_router.bandit import LinUCBBandit
+
+_RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -341,6 +345,46 @@ def _print_report(
 # ---------------------------------------------------------------------------
 
 
+def _write_results_json(
+    proof_divergence: float,
+    repo_divergence: float,
+    *,
+    passed: bool,
+    total_events: int,
+    n_agents: int,
+    proof_dim: int,
+    projection_dim: int,
+) -> None:
+    data: dict = {
+        "simulation": "stage4_federated_avg",
+        "passed": passed,
+        "timestamp": datetime.now(UTC).isoformat(),
+        "config": {
+            "events": total_events,
+            "agents": n_agents,
+            "proof_dim": proof_dim,
+            "projection_dim": projection_dim,
+            "alpha": _ALPHA,
+        },
+        "metrics": {
+            "proof_max_ucb_divergence": proof_divergence,
+            "repo_max_ucb_divergence": repo_divergence,
+            "pass_threshold": _PASS_THRESHOLD,
+            "proof_passed": proof_divergence < _PASS_THRESHOLD,
+            "repo_passed": repo_divergence < _PASS_THRESHOLD,
+        },
+    }
+    out = _RESULTS_DIR / "stage4_federated_avg.json"
+    if out.exists():
+        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+        out = out.with_name(f"{out.stem}_{ts}{out.suffix}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.write("\n")
+    print(f"Results written to {out}")
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -398,6 +442,15 @@ def main() -> None:
     )
 
     passed = proof_divergence < _PASS_THRESHOLD and repo_divergence < _PASS_THRESHOLD
+    _write_results_json(
+        proof_divergence,
+        repo_divergence,
+        passed=passed,
+        total_events=args.events,
+        n_agents=args.agents,
+        proof_dim=args.dim,
+        projection_dim=args.projection_dim,
+    )
     sys.exit(0 if passed else 1)
 
 

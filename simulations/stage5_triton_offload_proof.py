@@ -30,10 +30,15 @@ from __future__ import annotations
 
 import argparse
 import heapq
+import json
 import sys
 from collections import deque
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from math import inf
+from pathlib import Path
+
+_RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -472,6 +477,73 @@ def _print_report(
 # ---------------------------------------------------------------------------
 
 
+def _write_results_json(
+    results: list[TierResult],
+    evaluation: PassEvaluation,
+    *,
+    workers: int,
+    embed_latency_ms: float,
+    network_rtt_ms: float,
+    server_latency_ms: float,
+    per_item_ms: float,
+    max_batch_size: int,
+    triton_instances: int,
+    duration_s: float,
+) -> None:
+    fast_ceiling = fastembed_theoretical_ceiling_rps(
+        workers=workers, embed_latency_ms=embed_latency_ms
+    )
+    triton_ceiling = triton_theoretical_ceiling_rps(
+        triton_instances=triton_instances,
+        max_batch_size=max_batch_size,
+        network_rtt_ms=network_rtt_ms,
+        server_latency_ms=server_latency_ms,
+        per_item_ms=per_item_ms,
+    )
+    data: dict = {
+        "simulation": "stage5_triton_offload",
+        "passed": evaluation.passed,
+        "timestamp": datetime.now(UTC).isoformat(),
+        "config": {
+            "workers": workers,
+            "embed_latency_ms": embed_latency_ms,
+            "network_rtt_ms": network_rtt_ms,
+            "server_latency_ms": server_latency_ms,
+            "per_item_ms": per_item_ms,
+            "max_batch_size": max_batch_size,
+            "triton_instances": triton_instances,
+            "duration_s": duration_s,
+        },
+        "metrics": {
+            "fast_theoretical_ceiling_rps": round(fast_ceiling, 2),
+            "triton_theoretical_ceiling_rps": round(triton_ceiling, 2),
+            "triton_beats_fast_at_fast_failure_tiers": (
+                evaluation.triton_beats_fast_at_fast_failure_tiers
+            ),
+            "triton_under_5ms_upto_2000": evaluation.triton_under_5ms_upto_2000,
+        },
+        "tiers": [
+            {
+                "rps": r.rps,
+                "fast_p99_ms": round(r.fast_p99_ms, 3),
+                "triton_p99_ms": round(r.triton_p99_ms, 3),
+                "triton_beats_fast": r.triton_beats_fast_when_fast_ge_5ms,
+                "triton_under_5ms": r.triton_under_5ms,
+            }
+            for r in results
+        ],
+    }
+    out = _RESULTS_DIR / "stage5_triton_offload.json"
+    if out.exists():
+        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+        out = out.with_name(f"{out.stem}_{ts}{out.suffix}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.write("\n")
+    print(f"Results written to {out}")
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -508,6 +580,18 @@ def main(argv: list[str] | None = None) -> int:
         duration_s=args.duration_s,
     )
     evaluation = evaluate_pass_criteria(results)
+    _write_results_json(
+        results,
+        evaluation,
+        workers=args.workers,
+        embed_latency_ms=args.embed_latency_ms,
+        network_rtt_ms=args.network_rtt_ms,
+        server_latency_ms=args.server_latency_ms,
+        per_item_ms=args.per_item_ms,
+        max_batch_size=args.max_batch_size,
+        triton_instances=args.triton_instances,
+        duration_s=args.duration_s,
+    )
     _print_report(
         results=results,
         evaluation=evaluation,

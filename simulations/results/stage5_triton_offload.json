@@ -1,0 +1,79 @@
+{
+  "config": {
+    "duration_s": 5.0,
+    "embed_latency_ms": 2.74,
+    "max_batch_size": 8,
+    "network_rtt_ms": 1.0,
+    "per_item_ms": 0.1,
+    "server_latency_ms": 2.74,
+    "triton_instances": 8,
+    "workers": 4
+  },
+  "metrics": {
+    "fast_theoretical_ceiling_rps": 1459.85,
+    "triton_beats_fast_at_fast_failure_tiers": true,
+    "triton_theoretical_ceiling_rps": 14096.92,
+    "triton_under_5ms_upto_2000": true
+  },
+  "passed": true,
+  "simulation": "stage5_triton_offload",
+  "tiers": [
+    {
+      "fast_p99_ms": 2.74,
+      "rps": 500,
+      "triton_beats_fast": true,
+      "triton_p99_ms": 3.84,
+      "triton_under_5ms": true
+    },
+    {
+      "fast_p99_ms": 2.74,
+      "rps": 1000,
+      "triton_beats_fast": true,
+      "triton_p99_ms": 3.84,
+      "triton_under_5ms": true
+    },
+    {
+      "fast_p99_ms": 2.74,
+      "rps": 1200,
+      "triton_beats_fast": true,
+      "triton_p99_ms": 3.84,
+      "triton_under_5ms": true
+    },
+    {
+      "fast_p99_ms": 2.74,
+      "rps": 1400,
+      "triton_beats_fast": true,
+      "triton_p99_ms": 3.84,
+      "triton_under_5ms": true
+    },
+    {
+      "fast_p99_ms": 3.235,
+      "rps": 1460,
+      "triton_beats_fast": true,
+      "triton_p99_ms": 3.84,
+      "triton_under_5ms": true
+    },
+    {
+      "fast_p99_ms": 477.94,
+      "rps": 1600,
+      "triton_beats_fast": true,
+      "triton_p99_ms": 3.84,
+      "triton_under_5ms": true
+    },
+    {
+      "fast_p99_ms": 1155.831,
+      "rps": 1800,
+      "triton_beats_fast": true,
+      "triton_p99_ms": 3.84,
+      "triton_under_5ms": true
+    },
+    {
+      "fast_p99_ms": 1834.24,
+      "rps": 2000,
+      "triton_beats_fast": true,
+      "triton_p99_ms": 3.84,
+      "triton_under_5ms": true
+    }
+  ],
+  "timestamp": "2026-03-14T00:05:07.127194+00:00"
+}

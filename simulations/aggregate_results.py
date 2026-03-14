@@ -4,6 +4,9 @@ Aggregate simulation and load-test results into a single infra_benchmark.json.
 Reads:
   simulations/results/stage1_sqlite_stress.json
   simulations/results/stage2_cache_isolation.json
+  simulations/results/stage2_bandit_divergence.json
+  simulations/results/stage4_federated_avg.json
+  simulations/results/stage5_triton_offload.json
   load_ramp_redis_postgres_summary.json  (project root, or --results-dir)
 
 Writes:
@@ -83,6 +86,9 @@ def _extract_locust_metrics(locust_data: dict | None) -> tuple[dict, dict]:
 def aggregate(results_dir: Path, out_path: Path) -> None:
     stage1 = _load_json(results_dir / "stage1_sqlite_stress.json")
     stage2 = _load_json(results_dir / "stage2_cache_isolation.json")
+    bandit = _load_json(results_dir / "stage2_bandit_divergence.json")
+    federated = _load_json(results_dir / "stage4_federated_avg.json")
+    triton = _load_json(results_dir / "stage5_triton_offload.json")
 
     # Search for locust redis_postgres summary in project root then results_dir.
     locust_data = None
@@ -98,6 +104,9 @@ def aggregate(results_dir: Path, out_path: Path) -> None:
 
     sqlite_metrics = stage1["metrics"] if stage1 else {}
     cache_metrics = stage2["metrics"] if stage2 else {}
+    bandit_scenarios = bandit["scenarios"] if bandit and "scenarios" in bandit else []
+    federated_metrics = federated["metrics"] if federated else {}
+    triton_metrics = triton["metrics"] if triton and "metrics" in triton else {}
 
     benchmark = {
         "generated_at": datetime.now(UTC).isoformat(),
@@ -149,6 +158,77 @@ def aggregate(results_dir: Path, out_path: Path) -> None:
                 ),
                 "source": "locust_redis_postgres",
                 "metrics": postgres_metrics,
+            },
+            "bandit_divergence": {
+                "title": "LinUCB Bandit State Divergence",
+                "description": (
+                    "Proves per-replica LinUCB state diverges under task-conditional "
+                    "feedback, motivating centralized or federated bandit coordination."
+                ),
+                "passed": bandit["passed"] if bandit else None,
+                "source": "stage2_bandit_divergence",
+                "metrics": {
+                    "post_fix_max_l2_worker_a": next(
+                        (
+                            s["max_l2_worker_a_to_central"]
+                            for s in bandit_scenarios
+                            if s["name"] == "post_fix_task_conditional_vectors"
+                        ),
+                        None,
+                    ),
+                    "post_fix_pass_threshold_met": next(
+                        (
+                            s["pass_threshold_met"]
+                            for s in bandit_scenarios
+                            if s["name"] == "post_fix_task_conditional_vectors"
+                        ),
+                        None,
+                    ),
+                    "naive_avg_inferior_to_central": next(
+                        (
+                            s["naive_avg_inferior_to_central"]
+                            for s in bandit_scenarios
+                            if s["name"] == "post_fix_task_conditional_vectors"
+                        ),
+                        None,
+                    ),
+                },
+            },
+            "federated_avg": {
+                "title": "Federated LinUCB Averaging Correctness",
+                "description": (
+                    "Proves federated averaging is mathematically exact for LinUCB: "
+                    "merging regional A/b matrices is equivalent to centralized training."
+                ),
+                "passed": federated["passed"] if federated else None,
+                "source": "stage4_federated_avg",
+                "metrics": {
+                    "proof_max_ucb_divergence": federated_metrics.get("proof_max_ucb_divergence"),
+                    "repo_max_ucb_divergence": federated_metrics.get("repo_max_ucb_divergence"),
+                    "pass_threshold": federated_metrics.get("pass_threshold"),
+                },
+            },
+            "triton_offload": {
+                "title": "Triton Embedding Offload Throughput Ceiling",
+                "description": (
+                    "Proves offloading embedding inference to Triton shifts the ceiling "
+                    "from ~1,460 RPS (in-process ONNX) to ~14,000 RPS through dynamic "
+                    "batching."
+                ),
+                "passed": triton["passed"] if triton else None,
+                "source": "stage5_triton_offload",
+                "metrics": {
+                    "fast_theoretical_ceiling_rps": triton_metrics.get(
+                        "fast_theoretical_ceiling_rps"
+                    ),
+                    "triton_theoretical_ceiling_rps": triton_metrics.get(
+                        "triton_theoretical_ceiling_rps"
+                    ),
+                    "triton_beats_fast_at_fast_failure_tiers": triton_metrics.get(
+                        "triton_beats_fast_at_fast_failure_tiers"
+                    ),
+                    "triton_under_5ms_upto_2000": triton_metrics.get("triton_under_5ms_upto_2000"),
+                },
             },
         },
     }

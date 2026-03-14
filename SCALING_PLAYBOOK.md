@@ -171,14 +171,21 @@ This is why the playbook treats latency reduction and queue isolation as through
 **Architecture**
 
 - shared Redis cache
-- explicit learning topology:
-  - centralized updates, or
-  - federated merge cadence, or
-  - another documented coordination scheme
+- centralized feedback processor (single writer per deployment drains a Postgres-backed feedback
+  queue) — confirmed correct via `stage2_bandit_divergence_proof.py` (divergence 3.89 >> 0.05
+  threshold)
+- for future multi-region deployments, `stage4_federated_avg_proof.py` proves federated A/b
+  matrix merging is mathematically exact (max UCB divergence 2.8e-14 << 1e-10 threshold)
 
 **Measured / projected limit**
 
-- The repo has simulation support for cache isolation and bandit divergence, but not a checked-in live benchmark proving the production service after this change.
+- Live docker-compose run (Postgres + Redis): bottleneck shifted from `sqlite_write_pressure` to
+  `rate_limit`, confirming DB write pressure was resolved. Route cache hit rate: 99.89%.
+  (`load_ramp_redis_postgres_summary.json`)
+- Cache isolation simulation shows multi-replica miss rate degrades 2.31× without shared cache.
+  (`simulations/results/stage2_cache_isolation.json`)
+- True Postgres throughput ceiling not yet established — the live run hit the rate limiter before
+  DB pressure appeared. A re-run with a higher rate limit is needed.
 
 **Exit criteria**
 
@@ -220,7 +227,11 @@ This is why the playbook treats latency reduction and queue isolation as through
 
 **Measured / projected limit**
 
-- The repo contains a Triton offload proof model but not a checked-in live service benchmark for the offloaded path.
+- In-process ONNX learning run: 85 RPS at 30u sustained. (`load_learning_onnx_summary.json`)
+- Triton offload simulation: FastEmbed ceiling 1,459.85 RPS; Triton ceiling 14,096.92 RPS.
+  At 1,600+ RPS FastEmbed p99 reaches 477 ms; Triton stays at 3.8 ms.
+  (`simulations/results/stage5_triton_offload.json`)
+- Live Triton benchmark has not been run. Stage 2→3 claim is simulation today.
 
 **Exit criteria**
 
@@ -261,7 +272,10 @@ This is why the playbook treats latency reduction and queue isolation as through
 
 **Measured / projected limit**
 
-- The repo contains a federated LinUCB averaging proof, but not a checked-in regional benchmark.
+- Pure NumPy proof: max UCB divergence 0.0 (exact). Repo-backed LinUCBBandit replay: max UCB
+  divergence 2.8e-14 — both well below the 1e-10 correctness threshold.
+  (`simulations/results/stage4_federated_avg.json`)
+- Regional live benchmark has not been run. Stage 3→4 claim is simulation today.
 
 **Exit criteria**
 
@@ -278,25 +292,33 @@ This is why the playbook treats latency reduction and queue isolation as through
 
 ### Live benchmark evidence
 
-- `load_ramp_summary.json`
-- `load_ramp_sustained_summary.json`
-- `load_ramp_high_summary.json`
-- `load_learning_summary.json`
-- `load_learning_onnx_summary.json`
+| File | Stack | Key result |
+|---|---|---|
+| `load_ramp_summary.json` | SQLite + mem | 25.1 RPS healthy (Stage 0 baseline) |
+| `load_ramp_stage_03.json` | SQLite + mem | 511.8 RPS, `sqlite_write_pressure` |
+| `load_ramp_high_summary.json` | SQLite + mem | 821–1,066 RPS, `sqlite_write_pressure` |
+| `load_ramp_sustained_summary.json` | SQLite + mem | 715.8 RPS, queues growing, `sqlite_write_pressure` |
+| `load_learning_onnx_summary.json` | SQLite + mem | 85.0 RPS ONNX learning |
+| `load_ramp_redis_postgres_summary.json` | Postgres + Redis | 441.7 RPS, `rate_limit`, 99.89% cache hit |
 
 ### Service-side benchmark harness
 
 - `tests/load/locustfile.py`
 - `scripts/run_locust_ramp.py`
 - `prometheus-locust.md`
+- `BENCHMARK_COMPARISON.md` — unified before/after table and evidence map
 
 ### Supporting simulations
 
-- `simulations/stage1_sqlite_stress.py`
-- `simulations/stage2_cache_isolation_proof.py`
-- `simulations/stage2_bandit_divergence_proof.py`
-- `simulations/stage4_federated_avg_proof.py`
-- `simulations/stage5_triton_offload_proof.py`
+| File | Stage gate | Result |
+|---|---|---|
+| `simulations/stage1_sqlite_stress.py` | 0 → 1 | FAILED (531 RPS, WAL 172 MB) — proves bottleneck |
+| `simulations/stage2_cache_isolation_proof.py` | 1 → 2 | PASSED (2.31× miss rate) |
+| `simulations/stage2_bandit_divergence_proof.py` | 1 → 2 | PASSED (L2 divergence 3.89) |
+| `simulations/stage4_federated_avg_proof.py` | 3 → 4 | PASSED (UCB divergence 2.8e-14) |
+| `simulations/stage5_triton_offload_proof.py` | 2 → 3 | PASSED (ceiling 14,097 vs 1,460 RPS) |
+
+Aggregated structured output: `simulations/results/infra_benchmark.json`
 
 ## Interpretation rules
 

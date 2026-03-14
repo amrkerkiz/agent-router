@@ -1,6 +1,17 @@
 {
-  "generated_at": "2026-03-13T23:31:47.663971+00:00",
+  "generated_at": "2026-03-14T00:07:39.620660+00:00",
   "sections": {
+    "bandit_divergence": {
+      "description": "Proves per-replica LinUCB state diverges under task-conditional feedback, motivating centralized or federated bandit coordination.",
+      "metrics": {
+        "naive_avg_inferior_to_central": true,
+        "post_fix_max_l2_worker_a": 3.892345,
+        "post_fix_pass_threshold_met": true
+      },
+      "passed": true,
+      "source": "stage2_bandit_divergence",
+      "title": "LinUCB Bandit State Divergence"
+    },
     "cache_isolation": {
       "description": "Proves per-replica LRU cache isolation degrades hit rate under multi-worker deployment, motivating a shared Redis cache.",
       "metrics": {
@@ -11,6 +22,17 @@
       "passed": true,
       "source": "stage2_cache_isolation",
       "title": "In-Memory Cache Isolation"
+    },
+    "federated_avg": {
+      "description": "Proves federated averaging is mathematically exact for LinUCB: merging regional A/b matrices is equivalent to centralized training.",
+      "metrics": {
+        "pass_threshold": 1e-10,
+        "proof_max_ucb_divergence": 0.0,
+        "repo_max_ucb_divergence": 2.8144153674247718e-14
+      },
+      "passed": true,
+      "source": "stage4_federated_avg",
+      "title": "Federated LinUCB Averaging Correctness"
     },
     "postgres_db": {
       "description": "Live load test against the full docker-compose stack measuring PostgreSQL-backed routing throughput and observed bottleneck.",
@@ -44,6 +66,18 @@
       "passed": false,
       "source": "stage1_sqlite_stress",
       "title": "SQLite Write Throughput"
+    },
+    "triton_offload": {
+      "description": "Proves offloading embedding inference to Triton shifts the ceiling from ~1,460 RPS (in-process ONNX) to ~14,000 RPS through dynamic batching.",
+      "metrics": {
+        "fast_theoretical_ceiling_rps": 1459.85,
+        "triton_beats_fast_at_fast_failure_tiers": true,
+        "triton_theoretical_ceiling_rps": 14096.92,
+        "triton_under_5ms_upto_2000": true
+      },
+      "passed": true,
+      "source": "stage5_triton_offload",
+      "title": "Triton Embedding Offload Throughput Ceiling"
     }
   }
 }
