@@ -179,3 +179,27 @@ async def test_given_keyword_rule_without_pattern_when_put_then_422(
         },
     )
     assert r.status_code == 422
+
+
+async def test_given_always_prepend_rule_when_put_then_422(
+    test_client: AsyncClient,
+) -> None:
+    await test_client.put(
+        "/agents/coder",
+        json={
+            "name": "Coder",
+            "description": "Writes code",
+            "tags": [],
+            "anchor_phrases": ["write code"],
+        },
+    )
+    r = await test_client.put(
+        "/agents/rules",
+        json={
+            "rule_type": "always",
+            "effect": "prepend",
+            "agent_id": "coder",
+            "priority": 1,
+        },
+    )
+    assert r.status_code == 422

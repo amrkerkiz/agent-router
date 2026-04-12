@@ -45,6 +45,7 @@ from agent_router.schemas import (
     FeedbackRequest,
     RouteRequest,
     RouteResponse,
+    RuleEffect,
     RuleType,
     RuleUpsert,
     ScalingEvidenceResponse,
@@ -295,6 +296,11 @@ def _validated_rule_pattern(payload: RuleUpsert) -> str:
     """Return a normalized rule pattern or raise a 422 for malformed rules."""
     pattern = (payload.pattern or "").strip()
     if payload.rule_type == RuleType.always:
+        if payload.effect == RuleEffect.prepend:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="always rules cannot use the prepend effect.",
+            )
         return pattern
     if not pattern:
         raise HTTPException(

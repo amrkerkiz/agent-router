@@ -66,7 +66,14 @@ class RuleEngine:
 
     def __init__(self, rules: list[Rule]) -> None:
         """Initialise with a list of rules sorted by priority ascending."""
-        self._rules = sorted(rules, key=lambda r: r.priority)
+        self._rules = sorted(
+            (
+                rule
+                for rule in rules
+                if not (rule.rule_type == RuleType.always and rule.effect == RuleEffect.prepend)
+            ),
+            key=lambda r: r.priority,
+        )
 
     def evaluate(
         self, task: str, context: RouteContext | None

@@ -80,10 +80,11 @@ def test_given_tag_any_rule_when_context_has_matching_tag_then_fires() -> None:
     assert "oncall" in agents
 
 
-def test_given_always_rule_when_any_task_given_then_always_fires() -> None:
+def test_given_always_prepend_rule_when_any_task_given_then_rule_is_ignored() -> None:
     engine = RuleEngine([make_rule(RuleType.always, RuleEffect.prepend, "default")])
     agents, effect = engine.evaluate("anything at all", None)
-    assert "default" in agents
+    assert agents == []
+    assert effect is None
 
 
 def test_given_two_rules_with_different_priority_when_evaluated_then_lower_priority_wins() -> None:
