@@ -1,7 +1,7 @@
 {
   "simulation": "stage2_cache_isolation",
   "passed": true,
-  "timestamp": "2026-03-13T23:27:39.867055+00:00",
+  "timestamp": "2026-04-12T21:42:27.929068+00:00",
   "config": {
     "workers": 4,
     "requests": 10000,

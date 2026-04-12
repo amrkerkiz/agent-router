@@ -301,11 +301,8 @@ def _write_json_result(
     results_dir = Path(__file__).parent / "results"
     results_dir.mkdir(parents=True, exist_ok=True)
     canonical = results_dir / "stage2_cache_isolation.json"
-    if canonical.exists():
-        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
-        out_path = results_dir / f"stage2_cache_isolation_{ts}.json"
-    else:
-        out_path = canonical
+    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+    archive = results_dir / f"stage2_cache_isolation_{ts}.json"
     payload = {
         "simulation": "stage2_cache_isolation",
         "passed": passed,
@@ -321,10 +318,12 @@ def _write_json_result(
             "miss_rate_ratio": round(ratio, 4),
         },
     }
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
-        f.write("\n")
-    print(f"  JSON result written to {out_path}")
+    for out_path in (canonical, archive):
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+            f.write("\n")
+    print(f"  JSON result written to {canonical}")
+    print(f"  JSON archive written to {archive}")
 
 
 # ---------------------------------------------------------------------------

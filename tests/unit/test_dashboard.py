@@ -37,6 +37,32 @@ async def test_given_stale_scaling_artifact_when_loaded_then_item_is_marked_stal
     assert "12.5" not in matching.interpretation
 
 
+async def test_given_current_throughput_artifact_when_loaded_then_rps_is_formatted(
+    tmp_path: Path,
+) -> None:
+    summary_path = tmp_path / "load_ramp_summary.json"
+    summary_path.write_text(
+        json.dumps(
+            {
+                "highest_healthy_rps": 462.8558049302606,
+                "highest_healthy_stage": "30u_30s",
+            }
+        )
+    )
+
+    settings = Settings(
+        embed_provider="mock",
+        scaling_data_root=tmp_path,
+        scaling_stale_after_hours=24,
+    )
+    response = await build_scaling_evidence(settings)
+    matching = next(item for item in response.items if item.id == "throughput-mock")
+
+    assert matching.status == "ok"
+    assert "462.9 RPS" in matching.interpretation
+    assert "462.8558049302606" not in matching.interpretation
+
+
 async def test_given_cache_isolation_artifact_when_loaded_then_item_is_returned(
     tmp_path: Path,
 ) -> None:
@@ -66,4 +92,4 @@ async def test_given_cache_isolation_artifact_when_loaded_then_item_is_returned(
 
     matching = next(item for item in response.items if item.id == "cache-isolation")
     assert matching.title == "Cache Isolation Proof"
-    assert "2.3106x" in matching.interpretation
+    assert "2.31x" in matching.interpretation

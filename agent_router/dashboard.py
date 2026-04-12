@@ -349,7 +349,11 @@ def _interpret_scaling_payload(payload: dict[str, Any], interpretation_key: str)
     if interpretation_key == "highest_healthy_rps":
         highest_rps = payload.get("highest_healthy_rps")
         stage_name = payload.get("highest_healthy_stage")
-        return f"Highest healthy stage {stage_name} at {highest_rps} RPS."
+        if isinstance(highest_rps, (int, float)) and not isinstance(highest_rps, bool):
+            rps_text = f"{highest_rps:,.1f}"
+        else:
+            rps_text = str(highest_rps)
+        return f"Highest healthy stage {stage_name} at {rps_text} RPS."
     if interpretation_key == "route_successes":
         route_successes = payload.get("route_successes")
         route_failures = payload.get("route_failures")
@@ -360,7 +364,8 @@ def _interpret_scaling_payload(payload: dict[str, Any], interpretation_key: str)
             miss_ratio = metrics.get("miss_rate_ratio")
             if isinstance(miss_ratio, (int, float)) and not isinstance(miss_ratio, bool):
                 return (
-                    f"Multi-worker cache miss rate was {miss_ratio:g}x the single-cache miss rate."
+                    f"Multi-worker cache miss rate was {miss_ratio:,.2f}x "
+                    "the single-cache miss rate."
                 )
         return "Cache isolation artifact did not include a miss-rate ratio."
     return "Curated scaling evidence loaded."
