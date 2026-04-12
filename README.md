@@ -103,6 +103,17 @@ make typecheck
 
 ---
 
+## Production deployment
+
+The root `Dockerfile` is the production image entrypoint. It runs on port `8080`, uses the
+real ONNX embedder by default, and downloads `BAAI/bge-small-en-v1.5` during image build so a
+hosted service does not need a runtime model download.
+
+See [DEPLOYMENT_AWS.md](DEPLOYMENT_AWS.md) for an AWS deployment path using ECR, App Runner or
+ECS/Fargate, RDS PostgreSQL, ElastiCache Redis OSS, and Amplify Hosting for the frontend.
+
+---
+
 ## Download the ONNX model
 
 Required when you want `onnx_local` explicitly, or when you want the default auto-detect path to pick the real embedder because the model directory is present:

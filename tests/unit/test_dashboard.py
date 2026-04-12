@@ -35,6 +35,9 @@ async def test_given_stale_scaling_artifact_when_loaded_then_item_is_marked_stal
     assert matching.timestamp is None
     assert matching.summary == {}
     assert "12.5" not in matching.interpretation
+    assert "Rerun" not in matching.interpretation
+    assert "publishing" not in matching.interpretation
+    assert "Recent benchmark metrics" in matching.interpretation
 
 
 async def test_given_current_throughput_artifact_when_loaded_then_rps_is_formatted(
@@ -46,6 +49,14 @@ async def test_given_current_throughput_artifact_when_loaded_then_rps_is_formatt
             {
                 "highest_healthy_rps": 462.8558049302606,
                 "highest_healthy_stage": "30u_30s",
+                "host": "http://127.0.0.1:3722",
+                "stages": [
+                    {
+                        "stage_name": "30u_30s",
+                        "report_path": "load_ramp_stage_01.html",
+                        "summary_path": "load_ramp_stage_01.json",
+                    }
+                ],
             }
         )
     )
@@ -59,6 +70,11 @@ async def test_given_current_throughput_artifact_when_loaded_then_rps_is_formatt
     matching = next(item for item in response.items if item.id == "throughput-mock")
 
     assert matching.status == "ok"
+    assert matching.title == "Throughput Ramp"
+    assert matching.timestamp is None
+    assert "host" not in matching.summary
+    assert "report_path" not in matching.summary["stages"][0]
+    assert "summary_path" not in matching.summary["stages"][0]
     assert "462.9 RPS" in matching.interpretation
     assert "462.8558049302606" not in matching.interpretation
 
@@ -92,4 +108,5 @@ async def test_given_cache_isolation_artifact_when_loaded_then_item_is_returned(
 
     matching = next(item for item in response.items if item.id == "cache-isolation")
     assert matching.title == "Cache Isolation Proof"
+    assert "timestamp" not in matching.summary
     assert "2.31x" in matching.interpretation

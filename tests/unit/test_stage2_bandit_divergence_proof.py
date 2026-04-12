@@ -39,12 +39,13 @@ def test_naive_averaging_is_not_better_than_centralized_state() -> None:
     assert post_fix.max_l2_naive_avg_to_central > 0.0
 
 
-def test_cli_entrypoint_prints_scenarios_and_exits_successfully() -> None:
+def test_cli_entrypoint_prints_scenarios_and_exits_successfully(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[2]
     script_path = repo_root / "simulations" / "stage2_bandit_divergence_proof.py"
+    output_path = tmp_path / "stage2_bandit_divergence.json"
 
     completed = subprocess.run(
-        [sys.executable, str(script_path)],
+        [sys.executable, str(script_path), "--output", str(output_path)],
         cwd=repo_root,
         capture_output=True,
         check=False,
@@ -54,3 +55,4 @@ def test_cli_entrypoint_prints_scenarios_and_exits_successfully() -> None:
     assert completed.returncode == 0
     assert "state_fixed_agent_identity_vectors" in completed.stdout
     assert "post_fix_task_conditional_vectors" in completed.stdout
+    assert output_path.exists()

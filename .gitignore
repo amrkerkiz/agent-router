@@ -211,6 +211,12 @@ __marimo__/
 .zenflow/
 models/**
 !models/.gitkeep
+load_*.html
+load_*.json
+!load_ramp_summary.json
+simulations/results/*_[0-9]*T*.json
+simulations/results/*.json
+!simulations/results/stage2_cache_isolation.json
 *.db
 *.db-wal
 *.db-shm

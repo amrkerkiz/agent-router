@@ -6,7 +6,7 @@ LOCUST_REPORT_CHANGE_NOTE ?= baseline configuration
 LOCUST_RAMP_SPAWN_RATE ?= 5
 LOCUST_RAMP_STAGES ?= 10x30,20x30,30x30
 
-.PHONY: test lint typecheck docker-build download-model bench monitoring-up load-test load-test-ui load-test-learning load-test-ramp
+.PHONY: test lint typecheck docker-build docker-build-prod download-model bench monitoring-up load-test load-test-ui load-test-learning load-test-ramp
 
 test:
 	uv run pytest tests/ -v --timeout=120
@@ -23,11 +23,12 @@ bench:
 docker-build:
 	docker build -f deploy/Dockerfile -t agent-router:local .
 
+docker-build-prod:
+	docker build -t agent-router:prod .
+
 download-model:
 	# Set proxy or mirror environment variables here if your network requires them.
-	uv run python -c "\
-	import huggingface_hub; huggingface_hub.snapshot_download(\
-	repo_id='BAAI/bge-small-en-v1.5', local_dir='models/bge-small-en-v1.5')"
+	uv run python scripts/download_model.py
 
 monitoring-up:
 	docker compose -f deploy/docker-compose.yml up -d agent-router prometheus

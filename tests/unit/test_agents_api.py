@@ -8,6 +8,7 @@ from asgi_lifespan import LifespanManager
 from httpx import ASGITransport, AsyncClient
 
 from agent_router.config import Settings, get_settings
+from agent_router.db import get_db_conn
 from agent_router.main import app
 
 
@@ -203,3 +204,33 @@ async def test_given_always_prepend_rule_when_put_then_422(
         },
     )
     assert r.status_code == 422
+
+
+async def test_given_legacy_always_prepend_rule_when_get_rules_then_rule_is_hidden(
+    test_client: AsyncClient,
+) -> None:
+    settings = app.state.settings
+    async with get_db_conn(settings) as conn:
+        await conn.execute(
+            """INSERT INTO agents (id, name, description, tags, anchor_phrases, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            ("coder", "Coder", "Writes code", "[]", '["write code"]', "2026-04-12T00:00:00+00:00"),
+        )
+        await conn.execute(
+            """INSERT INTO rule_set (id, name, rule_type, pattern, agent_ids, priority, effect)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                "legacy-always-prepend",
+                "legacy fallback",
+                "always",
+                "",
+                '["coder"]',
+                99,
+                "prepend",
+            ),
+        )
+        await conn.commit()
+
+    r = await test_client.get("/agents/rules")
+    assert r.status_code == 200
+    assert r.json() == []

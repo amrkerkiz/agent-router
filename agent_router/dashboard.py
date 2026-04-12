@@ -40,7 +40,7 @@ class ScalingArtifact:
 _SCALING_ARTIFACTS = (
     ScalingArtifact(
         artifact_id="throughput-mock",
-        title="Throughput Ramp (Mock)",
+        title="Throughput Ramp",
         filename="load_ramp_summary.json",
         interpretation_key="highest_healthy_rps",
     ),
@@ -49,24 +49,6 @@ _SCALING_ARTIFACTS = (
         title="Cache Isolation Proof",
         filename="simulations/results/stage2_cache_isolation.json",
         interpretation_key="cache_isolation",
-    ),
-    ScalingArtifact(
-        artifact_id="learning-mock",
-        title="Learning Verification (Mock)",
-        filename="load_learning_summary.json",
-        interpretation_key="route_successes",
-    ),
-    ScalingArtifact(
-        artifact_id="learning-onnx",
-        title="Learning Verification (ONNX)",
-        filename="load_learning_onnx_summary.json",
-        interpretation_key="route_successes",
-    ),
-    ScalingArtifact(
-        artifact_id="redis-postgres",
-        title="Ramp With Redis + PostgreSQL",
-        filename="load_ramp_redis_postgres_summary.json",
-        interpretation_key="route_successes",
     ),
 )
 
@@ -229,7 +211,7 @@ def _load_scaling_item(
                 title=artifact.title,
                 status="missing",
                 source_file=artifact.filename,
-                interpretation="Artifact missing from scaling evidence set.",
+                interpretation="Benchmark metrics are not included in this environment.",
                 stale=True,
             ),
             None,
@@ -246,10 +228,7 @@ def _load_scaling_item(
                 status="stale",
                 source_file=artifact.filename,
                 stale=True,
-                interpretation=(
-                    "Current evidence is not available. Rerun this artifact before "
-                    "publishing benchmark claims."
-                ),
+                interpretation="Recent benchmark metrics are not included in this environment.",
             ),
             None,
         )
@@ -260,10 +239,10 @@ def _load_scaling_item(
             title=artifact.title,
             status="ok",
             source_file=artifact.filename,
-            timestamp=modified_at.isoformat(),
+            timestamp=None,
             stale=False,
             interpretation=_interpret_scaling_payload(payload, artifact.interpretation_key),
-            summary=payload,
+            summary=_public_scaling_summary(payload),
         ),
         modified_at,
     )
@@ -369,6 +348,26 @@ def _interpret_scaling_payload(payload: dict[str, Any], interpretation_key: str)
                 )
         return "Cache isolation artifact did not include a miss-rate ratio."
     return "Curated scaling evidence loaded."
+
+
+def _public_scaling_summary(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return benchmark summary fields that are appropriate for the public dashboard API."""
+    cleaned = dict(payload)
+    cleaned.pop("timestamp", None)
+    cleaned.pop("host", None)
+    stages = cleaned.get("stages")
+    if isinstance(stages, list):
+        cleaned["stages"] = [
+            {
+                key: value
+                for key, value in stage.items()
+                if key not in {"report_path", "summary_path"}
+            }
+            if isinstance(stage, dict)
+            else stage
+            for stage in stages
+        ]
+    return cleaned
 
 
 def metric_value(name: str, labels: dict[str, str] | None = None) -> float:

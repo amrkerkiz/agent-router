@@ -668,7 +668,9 @@ def create_app() -> FastAPI:
         settings: Settings = request.app.state.settings
         async with get_db_conn(settings) as conn:
             rows = await conn.execute_fetchall(
-                "SELECT id, rule_type, effect, agent_ids, pattern, priority FROM rule_set"
+                "SELECT id, rule_type, effect, agent_ids, pattern, priority FROM rule_set "
+                "WHERE NOT (rule_type = ? AND effect = ?)",
+                (RuleType.always.value, RuleEffect.prepend.value),
             )
         rules: list[dict[str, Any]] = []
         for row in rows:

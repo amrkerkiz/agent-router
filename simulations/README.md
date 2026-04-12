@@ -15,22 +15,19 @@ File numbers reflect creation order, not stage numbers — use the **Stage Gate*
 
 ## Note on simulation intent
 
-A simulation **failing its own pass threshold** is expected evidence when the goal is to prove that
-the current architecture cannot meet the stage's load target. `stage1_sqlite_stress.py` failing at
-531 RPS is the correct result — it demonstrates the bottleneck, not a test defect.
+A simulation **failing its own pass threshold** can be expected evidence when the goal is to prove
+that the current architecture cannot meet the stage's load target. In that case, the failure
+demonstrates the bottleneck rather than a test defect.
 
 ## Results
 
-Structured JSON outputs are written to `results/` on each run:
+Structured JSON outputs are written to `results/` on each run. Generated result files are ignored
+by default so old benchmark output does not drift into the public repo. The canonical cache
+isolation result is kept because the dashboard reads it directly.
 
 ```
 results/
-  stage1_sqlite_stress.json
   stage2_cache_isolation.json
-  stage2_bandit_divergence.json
-  stage4_federated_avg.json
-  stage5_triton_offload.json
-  infra_benchmark.json          ← aggregated from all of the above + live locust runs
 ```
 
 Run the aggregator after updating any source:

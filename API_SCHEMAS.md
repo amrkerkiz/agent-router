@@ -214,7 +214,7 @@ Query param: `limit` in `1..50`, default `10`.
 ---
 
 ### `GET /dashboard/scaling`
-Curated scaling evidence backed by checked-in summary artifacts.
+Curated scaling evidence backed by current checked-in summary artifacts.
 
 **Response** `200`
 ```json
@@ -224,10 +224,10 @@ Curated scaling evidence backed by checked-in summary artifacts.
   "items": [
     {
       "id": "throughput-mock",
-      "title": "string",
+      "title": "Throughput Ramp",
       "status": "ok" | "stale" | "missing",
       "source_file": "load_ramp_summary.json",
-      "timestamp": "ISO-8601 timestamp | null",
+      "timestamp": null,
       "stale": false,
       "interpretation": "string",
       "summary": {}

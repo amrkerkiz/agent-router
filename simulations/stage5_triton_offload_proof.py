@@ -489,6 +489,7 @@ def _write_results_json(
     max_batch_size: int,
     triton_instances: int,
     duration_s: float,
+    output_path: Path | None = None,
 ) -> None:
     fast_ceiling = fastembed_theoretical_ceiling_rps(
         workers=workers, embed_latency_ms=embed_latency_ms
@@ -533,10 +534,7 @@ def _write_results_json(
             for r in results
         ],
     }
-    out = _RESULTS_DIR / "stage5_triton_offload.json"
-    if out.exists():
-        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
-        out = out.with_name(f"{out.stem}_{ts}{out.suffix}")
+    out = output_path or _RESULTS_DIR / "stage5_triton_offload.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, sort_keys=True)
@@ -556,6 +554,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-batch-size", type=int, default=_DEFAULT_MAX_BATCH_SIZE)
     parser.add_argument("--triton-instances", type=int, default=_DEFAULT_TRITON_INSTANCES)
     parser.add_argument("--duration-s", type=float, default=_DEFAULT_DURATION_S)
+    parser.add_argument("--output", type=Path, default=None, help="Optional JSON output path.")
     parser.add_argument(
         "--rps-tiers",
         type=int,
@@ -591,6 +590,7 @@ def main(argv: list[str] | None = None) -> int:
         max_batch_size=args.max_batch_size,
         triton_instances=args.triton_instances,
         duration_s=args.duration_s,
+        output_path=args.output,
     )
     _print_report(
         results=results,

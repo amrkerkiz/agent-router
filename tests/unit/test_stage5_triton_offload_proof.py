@@ -62,12 +62,13 @@ def test_default_evaluation_passes() -> None:
     assert evaluation.passed is True
 
 
-def test_cli_entrypoint_prints_report_and_exits_successfully() -> None:
+def test_cli_entrypoint_prints_report_and_exits_successfully(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[2]
     script_path = repo_root / "simulations" / "stage5_triton_offload_proof.py"
+    output_path = tmp_path / "stage5_triton_offload.json"
 
     completed = subprocess.run(
-        [sys.executable, str(script_path)],
+        [sys.executable, str(script_path), "--output", str(output_path)],
         cwd=repo_root,
         capture_output=True,
         check=False,
@@ -79,3 +80,4 @@ def test_cli_entrypoint_prints_report_and_exits_successfully() -> None:
     assert "FastEmbedEmulator" in completed.stdout
     assert "TritonEmbedEmulator" in completed.stdout
     assert "RESULT: PASS" in completed.stdout
+    assert output_path.exists()

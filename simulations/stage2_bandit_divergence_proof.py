@@ -251,6 +251,7 @@ def _write_results_json(
     alpha: float,
     events: int,
     seed: int,
+    output_path: Path | None = None,
 ) -> None:
     data: dict = {
         "simulation": "stage2_bandit_divergence",
@@ -269,10 +270,7 @@ def _write_results_json(
             for r in results
         ],
     }
-    out = _RESULTS_DIR / "stage2_bandit_divergence.json"
-    if out.exists():
-        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
-        out = out.with_name(f"{out.stem}_{ts}{out.suffix}")
+    out = output_path or _RESULTS_DIR / "stage2_bandit_divergence.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, sort_keys=True)
@@ -285,6 +283,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--events", type=int, default=DEFAULT_EVENTS)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--alpha", type=float, default=DEFAULT_ALPHA)
+    parser.add_argument("--output", type=Path, default=None, help="Optional JSON output path.")
     return parser.parse_args(argv)
 
 
@@ -293,7 +292,12 @@ def main(argv: list[str] | None = None) -> int:
     results = run_all_scenarios(alpha=args.alpha, events=args.events, seed=args.seed)
     passed = _proof_succeeds(results)
     _write_results_json(
-        results, passed=passed, alpha=args.alpha, events=args.events, seed=args.seed
+        results,
+        passed=passed,
+        alpha=args.alpha,
+        events=args.events,
+        seed=args.seed,
+        output_path=args.output,
     )
     print(_render_results(results, alpha=args.alpha, events=args.events, seed=args.seed))
     if passed:
