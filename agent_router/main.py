@@ -27,7 +27,7 @@ from agent_router.dashboard import (
     build_dashboard_summary,
     build_scaling_evidence,
 )
-from agent_router.db import close_all_engines, get_db_conn, run_migrations
+from agent_router.db import DatabaseConnection, close_all_engines, get_db_conn, run_migrations
 from agent_router.embed import build_embedder, configure_cache
 from agent_router.feedback import feedback_processor_loop
 from agent_router.router import (
@@ -53,6 +53,8 @@ from agent_router.semantic import SemanticScorer
 
 _RECENT_ROUTE_LIMIT = 2048
 _ROUTING_LOG_ACK_TIMEOUT_S = 0.1
+_CORS_ALLOW_METHODS = "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"
+_CORS_ALLOW_HEADERS = "Accept, Authorization, Content-Type, X-Request-ID"
 _logger = logging.getLogger(__name__)
 
 
@@ -72,6 +74,52 @@ def _remember_recent_route(app: FastAPI, entry: RouteLogEntry) -> None:
     while len(recent_routes) > _RECENT_ROUTE_LIMIT:
         oldest_request_id = next(iter(recent_routes))
         recent_routes.pop(oldest_request_id, None)
+
+
+def _allowed_cors_origin(settings: Settings, origin: str | None) -> str | None:
+    """Return the CORS origin to echo for this request, if allowed."""
+    if origin is None:
+        return None
+    allowed_origins = settings.resolved_cors_allow_origins
+    if "*" in allowed_origins:
+        return "*"
+    if origin in allowed_origins:
+        return origin
+    return None
+
+
+def _add_cors_headers(response: Response, allowed_origin: str | None) -> Response:
+    """Attach CORS headers for an allowed browser origin."""
+    if allowed_origin is None:
+        return response
+    vary_header = response.headers.get("Vary")
+    response.headers["Access-Control-Allow-Origin"] = allowed_origin
+    response.headers["Access-Control-Allow-Methods"] = _CORS_ALLOW_METHODS
+    response.headers["Access-Control-Allow-Headers"] = _CORS_ALLOW_HEADERS
+    response.headers["Access-Control-Max-Age"] = "600"
+    if vary_header is None:
+        response.headers["Vary"] = "Origin"
+    elif "origin" not in {value.strip().lower() for value in vary_header.split(",")}:
+        response.headers["Vary"] = f"{vary_header}, Origin"
+    return response
+
+
+def _record_http_request_metrics(
+    method: str,
+    route: str,
+    status_code: int,
+    started_at: float,
+) -> None:
+    """Record HTTP request count and latency."""
+    metrics.requests_total.labels(
+        method=method,
+        route=route,
+        status=str(status_code),
+    ).inc()
+    metrics.request_latency_ms.labels(
+        method=method,
+        route=route,
+    ).observe((perf_counter() - started_at) * 1000)
 
 
 async def _database_component_status(settings: Settings) -> dict[str, str]:
@@ -193,6 +241,99 @@ def _resolve_log_batch_failure(
             ack.set_exception(RuntimeError("routing log persistence failed"))
 
 
+def _parse_created_at_utc(created_at: str) -> datetime:
+    """Parse persisted timestamps and normalize older naive rows to UTC."""
+    parsed = datetime.fromisoformat(created_at)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+async def _load_feedback_route_metadata(
+    conn: DatabaseConnection,
+    request_id: str,
+) -> tuple[str, set[str]] | None:
+    """Load route timestamp and candidate agents for feedback validation."""
+    route_rows = await conn.execute_fetchall(
+        "SELECT id, created_at, chosen_agent_id FROM routing_log WHERE request_id = ?",
+        (request_id,),
+    )
+    if not route_rows:
+        return None
+
+    routing_log_id = str(route_rows[0][0])
+    created_at = str(route_rows[0][1])
+    candidate_agent_ids = {str(route_rows[0][2])}
+    alternative_rows = await conn.execute_fetchall(
+        "SELECT agent_id FROM routing_log_alternatives WHERE routing_log_id = ?",
+        (routing_log_id,),
+    )
+    candidate_agent_ids.update(str(row[0]) for row in alternative_rows)
+    return created_at, candidate_agent_ids
+
+
+def _recent_feedback_route_metadata(entry: RouteLogEntry) -> tuple[str, set[str]]:
+    """Return feedback validation metadata from the in-memory recent-route cache."""
+    candidate_agent_ids = {entry.chosen_agent_id}
+    candidate_agent_ids.update(alternative.agent_id for alternative in entry.alternatives)
+    return entry.created_at, candidate_agent_ids
+
+
+def _validate_feedback_agent_id(
+    payload: FeedbackRequest,
+    candidate_agent_ids: set[str],
+) -> None:
+    """Ensure feedback cannot create learning state for unrelated agents."""
+    if payload.agent_id not in candidate_agent_ids:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="agent_id was not returned for this request_id.",
+        )
+
+
+def _validated_rule_pattern(payload: RuleUpsert) -> str:
+    """Return a normalized rule pattern or raise a 422 for malformed rules."""
+    pattern = (payload.pattern or "").strip()
+    if payload.rule_type == RuleType.always:
+        return pattern
+    if not pattern:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"{payload.rule_type.value} rule requires a non-empty pattern.",
+        )
+    if payload.rule_type == RuleType.regex_match:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Invalid regex pattern: {exc}",
+            ) from exc
+    if payload.rule_type == RuleType.metadata_equals:
+        key, separator, value = pattern.partition("=")
+        if not separator or not key.strip() or not value.strip():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="metadata_equals rule pattern must use key=value.",
+            )
+    if payload.rule_type == RuleType.tag_any and not any(tag.strip() for tag in pattern.split(",")):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="tag_any rule requires at least one tag.",
+        )
+    return pattern
+
+
+async def _ensure_rule_agent_exists(conn: DatabaseConnection, agent_id: str) -> None:
+    """Reject routing rules that point at unknown agents."""
+    rows = await conn.execute_fetchall("SELECT 1 FROM agents WHERE id = ? LIMIT 1", (agent_id,))
+    if not rows:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Agent {agent_id!r} does not exist.",
+        )
+
+
 async def _routing_log_writer_loop(app: FastAPI) -> None:
     """Persist queued routing logs without blocking the request path."""
     queue: asyncio.Queue[tuple[RouteLogEntry, asyncio.Future[None] | None]] = (
@@ -258,6 +399,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             bandit=bandit,
             embedder=embedder,
             settings=settings,
+            on_bandit_update=app.state.routing_engine.invalidate_route_cache,
         )
     )
     app.state.feedback_loop_task = loop_task
@@ -303,6 +445,13 @@ def create_app() -> FastAPI:
         """Attach request IDs and emit HTTP metrics for each request."""
         if getattr(request.app.state, "shutting_down", False):
             return JSONResponse({"detail": "Server shutting down"}, status_code=503)
+        settings = getattr(request.app.state, "settings", None)
+        if settings is None:
+            settings = _resolve_settings(request.app)
+        allowed_origin = _allowed_cors_origin(
+            settings,
+            request.headers.get("origin"),
+        )
         request_id = request.headers.get("X-Request-ID", str(uuid4()))
         route_label = request.url.path
         track_inflight = route_label != "/metrics"
@@ -312,36 +461,37 @@ def create_app() -> FastAPI:
         start = perf_counter()
         status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
         try:
-            response = await call_next(request)
-            status_code = response.status_code
-            route_label = _resolve_route_template(request)
+            if (
+                request.method == "OPTIONS"
+                and request.headers.get("access-control-request-method") is not None
+            ):
+                status_code = status.HTTP_204_NO_CONTENT
+                response = Response(status_code=status_code)
+            else:
+                response = await call_next(request)
+                status_code = response.status_code
+                route_label = _resolve_route_template(request)
         except Exception:
-            metrics.requests_total.labels(
+            _record_http_request_metrics(
                 method=request.method,
                 route=route_label,
-                status=str(status_code),
-            ).inc()
-            metrics.request_latency_ms.labels(
-                method=request.method,
-                route=route_label,
-            ).observe((perf_counter() - start) * 1000)
+                status_code=status_code,
+                started_at=start,
+            )
             raise
         finally:
             if track_inflight:
                 app.state.inflight_requests -= 1
                 metrics.inflight_requests.set(float(app.state.inflight_requests))
 
-        metrics.requests_total.labels(
+        _record_http_request_metrics(
             method=request.method,
             route=route_label,
-            status=str(status_code),
-        ).inc()
-        metrics.request_latency_ms.labels(
-            method=request.method,
-            route=route_label,
-        ).observe((perf_counter() - start) * 1000)
+            status_code=status_code,
+            started_at=start,
+        )
         response.headers["X-Request-ID"] = request_id
-        return response
+        return _add_cors_headers(response, allowed_origin)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
@@ -402,22 +552,22 @@ def create_app() -> FastAPI:
         """Accept feedback, validate staleness, and queue for bandit update."""
         settings: Settings = request.app.state.settings
         async with get_db_conn(settings) as conn:
-            log_rows = await conn.execute_fetchall(
-                "SELECT created_at FROM routing_log WHERE request_id = ?",
-                (payload.request_id,),
-            )
-            log_list = list(log_rows)
-            if log_list:
-                created_at_str: str = log_list[0][0]
-            else:
+            route_metadata = await _load_feedback_route_metadata(conn, payload.request_id)
+            recent_entry: RouteLogEntry | None = None
+            if route_metadata is None:
                 recent_entry = request.app.state.recent_routes.get(payload.request_id)
                 if recent_entry is None:
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,
                         detail=f"No routing log found for request_id {payload.request_id!r}.",
                     )
-                created_at_str = recent_entry.created_at
-            created_at = datetime.fromisoformat(created_at_str)
+                route_metadata = _recent_feedback_route_metadata(recent_entry)
+            created_at_str, candidate_agent_ids = route_metadata
+            _validate_feedback_agent_id(payload, candidate_agent_ids)
+            if recent_entry is not None:
+                await persist_routing_log(conn, recent_entry)
+                await conn.commit()
+            created_at = _parse_created_at_utc(created_at_str)
             age_secs = (datetime.now(UTC) - created_at).total_seconds()
             if age_secs > settings.feedback_staleness_secs:
                 raise HTTPException(
@@ -514,39 +664,30 @@ def create_app() -> FastAPI:
             rows = await conn.execute_fetchall(
                 "SELECT id, rule_type, effect, agent_ids, pattern, priority FROM rule_set"
             )
-        return [
-            {
-                "id": row[0],
-                "rule_type": row[1],
-                "effect": row[2],
-                "agent_id": json.loads(row[3])[0] if row[3] else "",
-                "pattern": row[4],
-                "priority": row[5],
-            }
-            for row in rows
-        ]
+        rules: list[dict[str, Any]] = []
+        for row in rows:
+            agent_ids = json.loads(row[3]) if row[3] else []
+            rules.append(
+                {
+                    "id": row[0],
+                    "rule_type": row[1],
+                    "effect": row[2],
+                    "agent_id": agent_ids[0] if agent_ids else "",
+                    "pattern": row[4],
+                    "priority": row[5],
+                }
+            )
+        return rules
 
     @app.put("/agents/rules")
     async def upsert_rule(payload: RuleUpsert, request: Request) -> dict[str, str]:
         """Add or update a routing rule."""
-        if payload.rule_type == RuleType.regex_match:
-            if payload.pattern is None:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="regex_match rule requires a pattern.",
-                )
-            try:
-                re.compile(payload.pattern)
-            except re.error as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail=f"Invalid regex pattern: {exc}",
-                ) from exc
+        pattern_val = _validated_rule_pattern(payload)
         settings: Settings = request.app.state.settings
         rule_id = str(uuid4())
         agent_ids_json = json.dumps([payload.agent_id])
-        pattern_val = payload.pattern or ""
         async with get_db_conn(settings) as conn:
+            await _ensure_rule_agent_exists(conn, payload.agent_id)
             await conn.execute(
                 """INSERT INTO rule_set (id, name, rule_type, pattern, agent_ids, priority, effect)
                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
@@ -589,7 +730,7 @@ def create_app() -> FastAPI:
 
     @app.put("/agents/{agent_id}", status_code=status.HTTP_200_OK)
     async def upsert_agent(agent_id: str, payload: AgentUpsert, request: Request) -> dict[str, str]:
-        """Create or update an agent and trigger background anchor re-embedding."""
+        """Create or update an agent and refresh its routing anchors."""
         settings: Settings = request.app.state.settings
         now = datetime.now(UTC).isoformat()
         async with get_db_conn(settings) as conn:
@@ -616,9 +757,7 @@ def create_app() -> FastAPI:
         engine.upsert_agent(agent_id, payload.name)
         await engine.invalidate_route_cache()
         scorer: SemanticScorer = request.app.state.scorer
-        asyncio.create_task(
-            scorer.update_agent({"agent_id": agent_id, "anchors": payload.anchor_phrases})
-        )
+        await scorer.update_agent({"agent_id": agent_id, "anchors": payload.anchor_phrases})
         return {"agent_id": agent_id}
 
     @app.delete("/agents/{agent_id}")

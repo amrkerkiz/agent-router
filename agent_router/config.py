@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 from pydantic import model_validator
@@ -23,7 +24,7 @@ class Settings(BaseSettings):
     database_url: str | None = None
     db_path: Path = Path("./data/agent-router.db")
     redis_url: str | None = None
-    embed_provider: str = "mock"
+    embed_provider: Literal["mock", "onnx_local"] = "mock"
     embed_model_name: str = "BAAI/bge-small-en-v1.5"
     embed_model_path: Path = Path("./models/bge-small-en-v1.5")
     embed_cache_ttl_s: int = 3600
@@ -46,10 +47,14 @@ class Settings(BaseSettings):
     graceful_shutdown_timeout_s: float = 5.0
     scaling_data_root: Path = Path(".")
     scaling_stale_after_hours: int = 168
+    cors_allow_origins: str = ""
 
     @model_validator(mode="after")
     def validate_route_alpha_weights(self) -> Settings:
         """Ensure route scoring weights remain bounded."""
+        if self.route_alpha_semantic < 0 or self.route_alpha_bandit < 0:
+            msg = "route_alpha_semantic and route_alpha_bandit must be non-negative"
+            raise ValueError(msg)
         if self.route_alpha_semantic + self.route_alpha_bandit > 1.5:
             msg = "route_alpha_semantic + route_alpha_bandit must not exceed 1.5"
             raise ValueError(msg)
@@ -118,6 +123,11 @@ class Settings(BaseSettings):
     def cache_backend(self) -> str:
         """Return the configured cache backend name."""
         return urlparse(self.resolved_cache_url).scheme
+
+    @property
+    def resolved_cors_allow_origins(self) -> list[str]:
+        """Return the normalized CORS allow-list from the comma-separated setting."""
+        return [origin.strip() for origin in self.cors_allow_origins.split(",") if origin.strip()]
 
 
 @functools.lru_cache(maxsize=1)

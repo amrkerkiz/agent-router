@@ -30,6 +30,16 @@ def test_given_unreasonable_alpha_weights_when_building_settings_then_raises() -
         )
 
 
+def test_given_negative_route_weight_when_building_settings_then_raises() -> None:
+    with pytest.raises(ValidationError):
+        Settings(embed_provider="mock", route_alpha_semantic=-0.1)
+
+
+def test_given_invalid_embed_provider_when_building_settings_then_raises() -> None:
+    with pytest.raises(ValidationError):
+        Settings(embed_provider="onnx")
+
+
 def test_given_projection_dim_below_minimum_when_building_settings_then_raises() -> None:
     with pytest.raises(ValidationError):
         Settings(embed_provider="mock", bandit_projection_dim=4)

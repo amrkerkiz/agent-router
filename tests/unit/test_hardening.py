@@ -70,6 +70,61 @@ async def test_given_database_check_fails_when_readyz_called_then_503(
     assert r.json()["components"]["database"]["status"] == "error"
 
 
+async def test_given_allowed_cors_origin_when_preflight_then_cors_headers_returned(
+    client: AsyncClient,
+    tmp_db_path: Path,
+) -> None:
+    settings = Settings(
+        embed_provider="mock",
+        db_path=tmp_db_path,
+        cors_allow_origins="http://localhost:8080",
+    )
+    app.state.settings = settings
+
+    response = await client.options(
+        "/route",
+        headers={
+            "Origin": "http://localhost:8080",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+
+    assert response.status_code == 204
+    assert response.headers["access-control-allow-origin"] == "http://localhost:8080"
+    assert "POST" in response.headers["access-control-allow-methods"]
+    assert "x-request-id" in response.headers
+
+    metrics_response = await client.get("/metrics")
+    assert (
+        'agent_router_requests_total{method="OPTIONS",route="/route",status="204"}'
+        in metrics_response.text
+    )
+
+
+async def test_given_disallowed_cors_origin_when_preflight_then_no_cors_headers(
+    client: AsyncClient,
+    tmp_db_path: Path,
+) -> None:
+    settings = Settings(
+        embed_provider="mock",
+        db_path=tmp_db_path,
+        cors_allow_origins="http://localhost:8080",
+    )
+    app.state.settings = settings
+
+    response = await client.options(
+        "/route",
+        headers={
+            "Origin": "http://evil.localhost",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+
+    assert response.status_code == 204
+    assert "access-control-allow-origin" not in response.headers
+    assert "x-request-id" in response.headers
+
+
 async def test_given_invalid_env_var_when_settings_built_then_validation_error() -> None:
     from pydantic import ValidationError
 

@@ -84,6 +84,15 @@ async def test_given_agent_deleted_when_get_agent_called_then_404(
 async def test_given_rules_when_put_and_get_then_rules_persisted(
     test_client: AsyncClient,
 ) -> None:
+    await test_client.put(
+        "/agents/sec",
+        json={
+            "name": "Security",
+            "description": "Security review agent",
+            "tags": ["security"],
+            "anchor_phrases": ["security review"],
+        },
+    )
     rules = {
         "rule_type": "keyword_match",
         "effect": "exclusive",
@@ -100,6 +109,16 @@ async def test_given_rules_when_put_and_get_then_rules_persisted(
 async def test_given_invalid_regex_in_rules_when_put_then_422_and_old_rules_preserved(
     test_client: AsyncClient,
 ) -> None:
+    for agent_id in ["a", "b"]:
+        await test_client.put(
+            f"/agents/{agent_id}",
+            json={
+                "name": agent_id,
+                "description": f"{agent_id} agent",
+                "tags": [],
+                "anchor_phrases": [agent_id],
+            },
+        )
     good = {
         "rule_type": "keyword_match",
         "effect": "exclusive",
@@ -120,3 +139,43 @@ async def test_given_invalid_regex_in_rules_when_put_then_422_and_old_rules_pres
     r2 = await test_client.get("/agents/rules")
     assert len(r2.json()) == 1
     # good rule preserved
+
+
+async def test_given_rule_for_unknown_agent_when_put_then_404(
+    test_client: AsyncClient,
+) -> None:
+    r = await test_client.put(
+        "/agents/rules",
+        json={
+            "rule_type": "keyword_match",
+            "effect": "exclusive",
+            "agent_id": "missing",
+            "pattern": "security",
+            "priority": 1,
+        },
+    )
+    assert r.status_code == 404
+
+
+async def test_given_keyword_rule_without_pattern_when_put_then_422(
+    test_client: AsyncClient,
+) -> None:
+    await test_client.put(
+        "/agents/coder",
+        json={
+            "name": "Coder",
+            "description": "Writes code",
+            "tags": [],
+            "anchor_phrases": ["write code"],
+        },
+    )
+    r = await test_client.put(
+        "/agents/rules",
+        json={
+            "rule_type": "keyword_match",
+            "effect": "exclusive",
+            "agent_id": "coder",
+            "priority": 1,
+        },
+    )
+    assert r.status_code == 422

@@ -118,6 +118,55 @@ async def test_given_duplicate_feedback_when_submitted_twice_then_not_queued_aga
     assert r2.json()["queued_for_processing"] is False
 
 
+async def test_given_feedback_with_cache_ttl_when_processed_then_route_cache_invalidates(
+    tmp_db_path: Path,
+) -> None:
+    s = Settings(
+        embed_provider="mock",
+        db_path=tmp_db_path,
+        bandit_update_interval_s=0.05,
+        bandit_update_batch_size=100,
+        route_cache_ttl_s=3600,
+    )
+    app.dependency_overrides[get_settings] = lambda: s
+    try:
+        async with (
+            LifespanManager(app),
+            AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c,
+        ):
+            for agent_id in ["cache-a", "cache-b"]:
+                await c.put(
+                    f"/agents/{agent_id}",
+                    json={
+                        "name": agent_id,
+                        "description": agent_id,
+                        "tags": [],
+                        "anchor_phrases": ["cache learning task"],
+                    },
+                )
+
+            first = await c.post("/route", json={"task": "cache learning task"})
+            second = await c.post("/route", json={"task": "cache learning task"})
+            assert second.json()["cache_hit"] is True
+
+            await c.post(
+                "/feedback",
+                json={
+                    "request_id": first.json()["request_id"],
+                    "agent_id": "cache-b",
+                    "outcome": "success",
+                },
+            )
+            await asyncio.sleep(0.2)
+
+            after_feedback = await c.post("/route", json={"task": "cache learning task"})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert after_feedback.status_code == 200
+    assert after_feedback.json()["cache_hit"] is False
+
+
 async def test_given_bandit_state_persisted_when_reloaded_then_learning_preserved(
     tmp_db_path: Path,
 ) -> None:

@@ -84,7 +84,7 @@ class LinUCBBandit:
                 variance = float(x @ np.linalg.solve(A, x))
                 explore = self._alpha * math.sqrt(max(variance, 0.0))
                 score = exploit + explore
-            except np.linalg.LinAlgError:
+            except (np.linalg.LinAlgError, ValueError):
                 score = float("nan")
 
             if not math.isfinite(score):
@@ -130,9 +130,17 @@ class LinUCBBandit:
             a_bytes: bytes = row[1]
             b_bytes: bytes = row[2]
             dims_str: str = row[3]
-            rows_n, cols_n = (int(v) for v in dims_str.split(","))
-            A = np.frombuffer(a_bytes, dtype=np.float64).reshape(rows_n, cols_n).copy()
-            b = np.frombuffer(b_bytes, dtype=np.float64).copy()
+            try:
+                rows_n, cols_n = (int(v) for v in dims_str.split(","))
+                if (rows_n, cols_n) != (self._d, self._d):
+                    raise ValueError("persisted bandit matrix dimensions do not match settings")
+                A = np.frombuffer(a_bytes, dtype=np.float64).reshape(rows_n, cols_n).copy()
+                b = np.frombuffer(b_bytes, dtype=np.float64).copy()
+                if b.shape != (self._d,):
+                    raise ValueError("persisted bandit vector dimensions do not match settings")
+            except ValueError:
+                self._reset_state(agent_id)
+                continue
             self._state[agent_id] = (A, b)
 
     def delete_agent(self, agent_id: str) -> None:

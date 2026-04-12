@@ -64,26 +64,34 @@ _ADVISORY_MODEL_MATRIX: dict[
     TaskFamily, dict[ComplexityTier, tuple[str, ModelProvider, ReasoningLevel | None]]
 ] = {
     TaskFamily.coding: {
-        ComplexityTier.simple: ("claude-haiku-4.6", ModelProvider.anthropic, None),
-        ComplexityTier.standard: ("chatgpt-5.3-codex", ModelProvider.openai, ReasoningLevel.low),
+        ComplexityTier.simple: (
+            "claude-haiku-4-5-20251001",
+            ModelProvider.anthropic,
+            None,
+        ),
+        ComplexityTier.standard: ("gpt-5.4", ModelProvider.openai, ReasoningLevel.low),
         ComplexityTier.complex: (
-            "chatgpt-5.3-codex",
+            "gpt-5.4",
             ModelProvider.openai,
             ReasoningLevel.medium,
         ),
-        ComplexityTier.expert: ("chatgpt-5.3-codex", ModelProvider.openai, ReasoningLevel.high),
+        ComplexityTier.expert: ("gpt-5.4", ModelProvider.openai, ReasoningLevel.high),
     },
     TaskFamily.reasoning: {
-        ComplexityTier.simple: ("claude-sonnet-4.6", ModelProvider.anthropic, None),
-        ComplexityTier.standard: ("chatgpt-5.4", ModelProvider.openai, ReasoningLevel.low),
-        ComplexityTier.complex: ("chatgpt-5.4", ModelProvider.openai, ReasoningLevel.medium),
-        ComplexityTier.expert: ("chatgpt-5.4", ModelProvider.openai, ReasoningLevel.high),
+        ComplexityTier.simple: ("claude-sonnet-4-5-20250929", ModelProvider.anthropic, None),
+        ComplexityTier.standard: ("gpt-5.4", ModelProvider.openai, ReasoningLevel.low),
+        ComplexityTier.complex: ("gpt-5.4", ModelProvider.openai, ReasoningLevel.medium),
+        ComplexityTier.expert: ("gpt-5.4", ModelProvider.openai, ReasoningLevel.high),
     },
     TaskFamily.general: {
-        ComplexityTier.simple: ("claude-haiku-4.6", ModelProvider.anthropic, None),
-        ComplexityTier.standard: ("claude-sonnet-4.6", ModelProvider.anthropic, None),
-        ComplexityTier.complex: ("claude-sonnet-4.6", ModelProvider.anthropic, None),
-        ComplexityTier.expert: ("claude-opus-4.6", ModelProvider.anthropic, None),
+        ComplexityTier.simple: (
+            "claude-haiku-4-5-20251001",
+            ModelProvider.anthropic,
+            None,
+        ),
+        ComplexityTier.standard: ("claude-sonnet-4-5-20250929", ModelProvider.anthropic, None),
+        ComplexityTier.complex: ("claude-sonnet-4-5-20250929", ModelProvider.anthropic, None),
+        ComplexityTier.expert: ("claude-opus-4-6", ModelProvider.anthropic, None),
     },
 }
 

@@ -7,13 +7,13 @@ from agent_router.schemas import ComplexityTier, ReasoningLevel, TaskFamily
 def test_given_coding_task_when_analysed_then_family_is_coding() -> None:
     analysis = analyse_task("Debug the Python API error in server.py and add a failing test.")
     assert analysis.task_profile.family == TaskFamily.coding
-    assert analysis.model_assignment.model_id in {"claude-haiku-4.6", "chatgpt-5.3-codex"}
+    assert analysis.model_assignment.model_id in {"claude-haiku-4-5-20251001", "gpt-5.4"}
 
 
 def test_given_reasoning_task_when_analysed_then_reasoning_model_is_assigned() -> None:
     analysis = analyse_task("Analyze the tradeoffs, compare options, and recommend a rollout plan.")
     assert analysis.task_profile.family == TaskFamily.reasoning
-    assert analysis.model_assignment.model_id == "chatgpt-5.4"
+    assert analysis.model_assignment.model_id == "gpt-5.4"
     assert analysis.model_assignment.reasoning_level == ReasoningLevel.low
 
 
@@ -21,7 +21,7 @@ def test_given_simple_general_task_when_analysed_then_haiku_is_assigned() -> Non
     analysis = analyse_task("Summarize this message for me.")
     assert analysis.task_profile.family == TaskFamily.general
     assert analysis.complexity.tier == ComplexityTier.simple
-    assert analysis.model_assignment.model_id == "claude-haiku-4.6"
+    assert analysis.model_assignment.model_id == "claude-haiku-4-5-20251001"
 
 
 def test_given_multistep_complex_task_when_analysed_then_decomposition_is_returned() -> None:

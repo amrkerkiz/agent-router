@@ -137,19 +137,27 @@ class RoutingEngine:
         """Advance the shared route-cache namespace after catalog or rule changes."""
         await cache.set(_ROUTE_CACHE_NAMESPACE_KEY, f"{_ROUTE_CACHE_SCHEMA_VERSION}:{uuid4()}")
 
-    async def _get_cached(self, key: str, ttl: float) -> RouteResponse | None:
+    async def _get_cached(
+        self,
+        key: str,
+        ttl: float,
+        *,
+        record_metrics: bool,
+    ) -> RouteResponse | None:
         """Return a cached response if still valid, otherwise None."""
         if ttl <= 0:
             return None
         cached = await cache.get(key, default=None)
         if cached is not None:
-            metrics.route_cache_lookups_total.labels(result="hit").inc()
-            metrics.route_cache_hits_total.inc()
+            if record_metrics:
+                metrics.route_cache_lookups_total.labels(result="hit").inc()
+                metrics.route_cache_hits_total.inc()
             cached_response = RouteResponse.model_validate(cached)
-            metrics.routings_total.labels(
-                strategy=RoutingStrategy.cache_hit.value,
-                agent_id=cached_response.primary.agent_id,
-            ).inc()
+            if record_metrics:
+                metrics.routings_total.labels(
+                    strategy=RoutingStrategy.cache_hit.value,
+                    agent_id=cached_response.primary.agent_id,
+                ).inc()
             return RouteResponse(
                 request_id=str(uuid4()),
                 routing_strategy=RoutingStrategy.cache_hit,
@@ -161,7 +169,8 @@ class RoutingEngine:
                 model_assignment=cached_response.model_assignment,
                 decomposition=cached_response.decomposition,
             )
-        metrics.route_cache_lookups_total.labels(result="miss").inc()
+        if record_metrics:
+            metrics.route_cache_lookups_total.labels(result="miss").inc()
         return None
 
     def _build_recommendation(
@@ -291,12 +300,13 @@ class RoutingEngine:
         """Execute the routing pipeline."""
         options = payload.options
         top_k = options.top_k if options else 3
-        record_routing_metrics = not (options.dry_run if options else False)
-        ttl = self._settings.route_cache_ttl_s
+        dry_run = options.dry_run if options else False
+        record_routing_metrics = not dry_run
+        ttl = self._settings.route_cache_ttl_s if not dry_run else 0
         namespace = await self.ensure_cache_namespace()
         key = _cache_key(f"{namespace}:{payload.task}", top_k, payload.context)
 
-        cached = await self._get_cached(key, ttl)
+        cached = await self._get_cached(key, ttl, record_metrics=record_routing_metrics)
         if cached is not None:
             return cached
 
@@ -405,7 +415,7 @@ async def persist_routing_log(
 ) -> None:
     """Write a routing decision and its alternatives to the database."""
     routing_log_id = str(uuid4())
-    await conn.execute(
+    result = await conn.execute(
         """INSERT INTO routing_log
            (id, request_id, task, chosen_agent_id, strategy, confidence, latency_ms, created_at,
             complexity_score, complexity_tier, task_family, assigned_model, assigned_provider,
@@ -431,6 +441,8 @@ async def persist_routing_log(
             else None,
         ),
     )
+    if result.rowcount <= 0:
+        return
     for rank, alternative in enumerate(entry.alternatives, start=2):
         await conn.execute(
             """INSERT INTO routing_log_alternatives (id, routing_log_id, agent_id, score, rank)

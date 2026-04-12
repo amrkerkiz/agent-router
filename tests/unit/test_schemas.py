@@ -26,9 +26,19 @@ def test_given_valid_task_when_building_route_request_then_succeeds() -> None:
     assert req.options is None
 
 
+def test_given_task_with_surrounding_whitespace_when_building_route_request_then_strips() -> None:
+    req = RouteRequest(task="  implement OAuth2 PKCE  ")
+    assert req.task == "implement OAuth2 PKCE"
+
+
 def test_given_empty_task_when_building_route_request_then_raises() -> None:
     with pytest.raises(ValidationError):
         RouteRequest(task="")
+
+
+def test_given_whitespace_task_when_building_route_request_then_raises() -> None:
+    with pytest.raises(ValidationError):
+        RouteRequest(task="   \n\t")
 
 
 def test_given_task_over_8192_chars_when_building_route_request_then_raises() -> None:
@@ -84,6 +94,26 @@ def test_given_optional_feedback_fields_when_building_request_then_succeeds() ->
     )
     assert req.latency_ms == 123.4
     assert req.quality_score == 0.8
+
+
+def test_given_invalid_feedback_quality_score_when_building_request_then_raises() -> None:
+    with pytest.raises(ValidationError):
+        FeedbackRequest(
+            request_id="abc-123",
+            agent_id="coder",
+            outcome=OutcomeEnum.success,
+            quality_score=1.1,
+        )
+
+
+def test_given_negative_latency_when_building_feedback_request_then_raises() -> None:
+    with pytest.raises(ValidationError):
+        FeedbackRequest(
+            request_id="abc-123",
+            agent_id="coder",
+            outcome=OutcomeEnum.success,
+            latency_ms=-1.0,
+        )
 
 
 def test_routing_strategy_enum_contains_all_six_values() -> None:

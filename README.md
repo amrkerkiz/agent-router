@@ -38,7 +38,7 @@ curl -X PUT http://localhost:3721/agents/code-reviewer \
 curl -X POST http://localhost:3721/route \
   -H "Content-Type: application/json" \
   -d '{"task": "Can you review my pull request for the auth module?"}'
-# {"request_id":"...","routing_strategy":"semantic","primary":{"agent_id":"code-reviewer","confidence":0.87},"alternatives":[...]}
+# {"request_id":"...","routing_strategy":"combined","primary":{"agent_id":"code-reviewer","confidence":0.87},"alternatives":[...],"model_assignment":{...}}
 ```
 
 ---
@@ -76,6 +76,7 @@ Outcomes: `success`, `failure`, `escalated`, `skipped`. The bandit updates its w
 | `FEEDBACK_STALENESS_SECS` | `86400` | Reject feedback older than this many seconds |
 | `BANDIT_UPDATE_INTERVAL_S` | `5.0` | Seconds between bandit background update cycles |
 | `ROUTE_CACHE_TTL_S` | `3600` | Route response cache TTL (0 = disabled) |
+| `CORS_ALLOW_ORIGINS` | empty | Comma-separated browser origins allowed to call the API directly, for example `http://localhost:8080` |
 
 ---
 
@@ -117,7 +118,8 @@ This downloads `BAAI/bge-small-en-v1.5` (~25 MB) into `./models/bge-small-en-v1.
 ## Architecture notes
 
 - **Routing pipeline**: rule check → embed → semantic score → bandit UCB → weighted blend → cache
-- **Learning**: async background loop drains feedback rows every 5 s and updates per-agent LinUCB state
+- **Learning**: async background loop drains feedback rows every 5 s, updates per-agent LinUCB state, and invalidates route-cache generations so fresh feedback can affect repeated tasks
 - **Persistence**: SQLAlchemy async connections with Alembic migrations; SQLite remains the default local fallback and PostgreSQL is supported via `DATABASE_URL`
 - **Caching**: Cashews-backed embedding and route caches with `mem://` by default or Redis via `REDIS_URL`
 - **Metrics**: Prometheus counters and histograms at `GET /metrics`
+- **Frontend integration**: Vite proxying works without CORS; set `CORS_ALLOW_ORIGINS` when a browser should call the API directly from another origin

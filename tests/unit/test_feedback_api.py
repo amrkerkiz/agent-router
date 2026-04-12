@@ -62,6 +62,19 @@ async def test_given_valid_request_id_when_feedback_submitted_then_accepted(
     assert body["queued_for_processing"] is True
 
 
+async def test_given_agent_not_in_route_when_feedback_submitted_then_422(
+    feedback_client: AsyncClient,
+) -> None:
+    route_r = await feedback_client.post("/route", json={"task": "write a test"})
+    request_id = route_r.json()["request_id"]
+    r = await feedback_client.post(
+        "/feedback",
+        json={"request_id": request_id, "agent_id": "intruder", "outcome": "success"},
+    )
+    assert r.status_code == 422
+    assert "not returned" in r.json()["detail"]
+
+
 async def test_given_feedback_submitted_when_metrics_scraped_then_queue_depth_metric_present(
     feedback_client: AsyncClient,
 ) -> None:

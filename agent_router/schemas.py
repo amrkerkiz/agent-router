@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class OutcomeEnum(StrEnum):
@@ -100,6 +100,14 @@ class RouteRequest(BaseModel):
     context: RouteContext | None = None
     options: RouteOptions | None = None
 
+    @field_validator("task", mode="before")
+    @classmethod
+    def strip_task(cls, value: object) -> object:
+        """Normalize task text before length validation runs."""
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
 
 class AgentScores(BaseModel):
     """Per-agent score breakdown used in route decisions."""
@@ -165,11 +173,11 @@ class RouteDecision(BaseModel):
 class FeedbackRequest(BaseModel):
     """Feedback payload for model outcome learning."""
 
-    request_id: str
-    agent_id: str
+    request_id: str = Field(min_length=1)
+    agent_id: str = Field(min_length=1)
     outcome: OutcomeEnum
-    latency_ms: float | None = None
-    quality_score: float | None = None
+    latency_ms: float | None = Field(default=None, ge=0.0)
+    quality_score: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class RouteResponse(BaseModel):
@@ -189,8 +197,8 @@ class RouteResponse(BaseModel):
 class AgentUpsert(BaseModel):
     """Request body for creating or updating an agent."""
 
-    name: str
-    description: str
+    name: str = Field(min_length=1)
+    description: str = Field(min_length=1)
     tags: list[str] = Field(default_factory=list)
     anchor_phrases: list[str] = Field(default_factory=list)
 
@@ -200,7 +208,7 @@ class RuleUpsert(BaseModel):
 
     rule_type: RuleType
     effect: RuleEffect
-    agent_id: str
+    agent_id: str = Field(min_length=1)
     pattern: str | None = None
     priority: int = 10
 

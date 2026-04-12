@@ -101,3 +101,28 @@ async def test_given_bandit_state_when_persisted_and_reloaded_then_scores_identi
     s1 = bandit1.ucb_scores(task, ["test-agent"])
     s2 = bandit2.ucb_scores(task, ["test-agent"])
     assert s1["test-agent"] == pytest.approx(s2["test-agent"], abs=1e-5)
+
+
+async def test_given_persisted_state_dims_mismatch_when_loaded_then_state_is_reset(
+    tmp_db_path: Path,
+) -> None:
+    await run_migrations(tmp_db_path)
+    bandit1 = make_bandit()
+    bandit1.update("test-agent", rnd_vec(), reward=0.8)
+    async with get_db_conn(tmp_db_path) as conn:
+        await bandit1.persist_to_db(conn, "test-agent")
+        await conn.execute(
+            "UPDATE bandit_state SET dims = ? WHERE agent_id = ?",
+            ("8,8", "test-agent"),
+        )
+        await conn.commit()
+
+    bandit2 = make_bandit()
+    async with get_db_conn(tmp_db_path) as conn:
+        await bandit2.load_from_db(conn)
+
+    scores = bandit2.ucb_scores(rnd_vec(), ["test-agent"])
+    assert math.isfinite(scores["test-agent"])
+    A, b = bandit2._state["test-agent"]
+    np.testing.assert_array_almost_equal(A, np.eye(PROJ_DIM))
+    np.testing.assert_array_almost_equal(b, np.zeros(PROJ_DIM))

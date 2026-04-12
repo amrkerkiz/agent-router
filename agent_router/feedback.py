@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from typing import cast
@@ -110,6 +110,7 @@ async def feedback_processor_loop(
     bandit: LinUCBBandit,
     embedder: EmbedderBase,
     settings: Settings,
+    on_bandit_update: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     """Drain unprocessed feedback rows and update bandit weights.
 
@@ -141,6 +142,8 @@ async def feedback_processor_loop(
                         metrics.feedback_queue_depth.set(0)
                     continue
                 await _process_feedback_batch(conn, rows, bandit, embedder, settings)
+                if on_bandit_update is not None:
+                    await on_bandit_update()
         except asyncio.CancelledError:
             break
         except Exception:

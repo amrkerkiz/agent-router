@@ -142,6 +142,27 @@ async def test_given_dry_run_when_metrics_checked_then_routing_counter_does_not_
     assert after_value == before_value
 
 
+async def test_given_cached_task_when_dry_run_then_cache_and_routing_metrics_are_skipped(
+    routed_client: AsyncClient,
+) -> None:
+    payload = {"task": "implement feature X"}
+    await routed_client.post("/route", json=payload)
+    before = await routed_client.get("/metrics")
+    before_value = _metric_value(before.text, "agent_router_routings_total")
+
+    response = await routed_client.post(
+        "/route",
+        json={"task": payload["task"], "options": {"dry_run": True}},
+    )
+
+    after = await routed_client.get("/metrics")
+    after_value = _metric_value(after.text, "agent_router_routings_total")
+    assert response.status_code == 200
+    assert response.json()["cache_hit"] is False
+    assert response.json()["routing_strategy"] != "cache_hit"
+    assert after_value == before_value
+
+
 async def test_given_exclusive_rule_when_routed_then_strategy_is_rule_exclusive(
     routed_client: AsyncClient,
 ) -> None:
@@ -216,6 +237,24 @@ async def test_given_prepend_rule_when_routed_then_matching_agent_moves_to_front
     assert body["primary"]["agent_id"] == "reviewer"
 
 
+async def test_given_rule_for_unknown_agent_when_put_then_404(
+    routed_client: AsyncClient,
+) -> None:
+    response = await routed_client.put(
+        "/agents/rules",
+        json={
+            "rule_type": "keyword_match",
+            "effect": "exclusive",
+            "agent_id": "missing-agent",
+            "pattern": "magic keyword",
+            "priority": 1,
+        },
+    )
+
+    assert response.status_code == 404
+    assert "does not exist" in response.json()["detail"]
+
+
 async def test_given_route_logged_when_persisted_then_alternatives_are_written(
     routed_client: AsyncClient,
     tmp_db_path: Path,
@@ -273,7 +312,7 @@ async def test_given_route_logged_when_persisted_then_hybrid_metadata_is_written
     assert row[0] is not None
     assert row[1] in {"standard", "complex", "expert"}
     assert row[2] == "reasoning"
-    assert row[3] == "chatgpt-5.4"
+    assert row[3] == "gpt-5.4"
     assert row[4] == "openai"
 
 
