@@ -45,6 +45,12 @@ _SCALING_ARTIFACTS = (
         interpretation_key="highest_healthy_rps",
     ),
     ScalingArtifact(
+        artifact_id="cache-isolation",
+        title="Cache Isolation Proof",
+        filename="simulations/results/stage2_cache_isolation.json",
+        interpretation_key="cache_isolation",
+    ),
+    ScalingArtifact(
         artifact_id="learning-mock",
         title="Learning Verification (Mock)",
         filename="load_learning_summary.json",
@@ -332,6 +338,15 @@ def _interpret_scaling_payload(payload: dict[str, Any], interpretation_key: str)
         route_successes = payload.get("route_successes")
         route_failures = payload.get("route_failures")
         return f"Recorded {route_successes} successful routes and {route_failures} route failures."
+    if interpretation_key == "cache_isolation":
+        metrics = payload.get("metrics", {})
+        if isinstance(metrics, dict):
+            miss_ratio = metrics.get("miss_rate_ratio")
+            if isinstance(miss_ratio, (int, float)) and not isinstance(miss_ratio, bool):
+                return (
+                    f"Multi-worker cache miss rate was {miss_ratio:g}x the single-cache miss rate."
+                )
+        return "Cache isolation artifact did not include a miss-rate ratio."
     return "Curated scaling evidence loaded."
 
 

@@ -5,17 +5,23 @@ import sys
 import types
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 
 def _install_locust_stubs() -> dict[str, types.ModuleType | None]:
     original_modules = {
+        "gevent": sys.modules.get("gevent"),
         "locust": sys.modules.get("locust"),
         "locust.env": sys.modules.get("locust.env"),
     }
 
+    gevent_module = types.ModuleType("gevent")
     locust_module = types.ModuleType("locust")
     locust_env_module = types.ModuleType("locust.env")
+
+    class _DummyGreenlet:
+        def kill(self) -> None:
+            return None
 
     class _DummyEventHook:
         def add_listener(self, func: Callable[..., Any]) -> Callable[..., Any]:
@@ -35,6 +41,12 @@ def _install_locust_stubs() -> dict[str, types.ModuleType | None]:
     def between(_min_wait: float, _max_wait: float) -> None:
         return None
 
+    def sleep(_seconds: float) -> None:
+        return None
+
+    def spawn(_func: Callable[..., object], *_args: object, **_kwargs: object) -> _DummyGreenlet:
+        return _DummyGreenlet()
+
     def task(
         weight_or_func: int | Callable[..., Any] = 1,
     ) -> Callable[..., Any]:
@@ -46,12 +58,18 @@ def _install_locust_stubs() -> dict[str, types.ModuleType | None]:
 
         return decorator
 
-    locust_module.HttpUser = HttpUser
-    locust_module.between = between
-    locust_module.events = _DummyEvents()
-    locust_module.task = task
-    locust_env_module.Environment = Environment
+    gevent_stub = cast(Any, gevent_module)
+    locust_stub = cast(Any, locust_module)
+    locust_env_stub = cast(Any, locust_env_module)
+    gevent_stub.sleep = sleep
+    gevent_stub.spawn = spawn
+    locust_stub.HttpUser = HttpUser
+    locust_stub.between = between
+    locust_stub.events = _DummyEvents()
+    locust_stub.task = task
+    locust_env_stub.Environment = Environment
 
+    sys.modules["gevent"] = gevent_module
     sys.modules["locust"] = locust_module
     sys.modules["locust.env"] = locust_env_module
     return original_modules

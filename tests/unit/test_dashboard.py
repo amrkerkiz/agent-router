@@ -32,3 +32,35 @@ async def test_given_stale_scaling_artifact_when_loaded_then_item_is_marked_stal
     matching = next(item for item in response.items if item.id == "throughput-mock")
     assert matching.stale is True
     assert matching.status == "stale"
+
+
+async def test_given_cache_isolation_artifact_when_loaded_then_item_is_returned(
+    tmp_path: Path,
+) -> None:
+    summary_path = tmp_path / "simulations" / "results" / "stage2_cache_isolation.json"
+    summary_path.parent.mkdir(parents=True)
+    summary_path.write_text(
+        json.dumps(
+            {
+                "simulation": "stage2_cache_isolation",
+                "passed": True,
+                "timestamp": "2026-03-13T23:27:39.867055+00:00",
+                "metrics": {
+                    "single_cache_hit_rate": 0.9398,
+                    "multi_cache_hit_rate": 0.8609,
+                    "miss_rate_ratio": 2.3106,
+                },
+            }
+        )
+    )
+
+    settings = Settings(
+        embed_provider="mock",
+        scaling_data_root=tmp_path,
+        scaling_stale_after_hours=24,
+    )
+    response = await build_scaling_evidence(settings)
+
+    matching = next(item for item in response.items if item.id == "cache-isolation")
+    assert matching.title == "Cache Isolation Proof"
+    assert "2.3106x" in matching.interpretation
