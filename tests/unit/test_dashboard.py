@@ -32,6 +32,9 @@ async def test_given_stale_scaling_artifact_when_loaded_then_item_is_marked_stal
     matching = next(item for item in response.items if item.id == "throughput-mock")
     assert matching.stale is True
     assert matching.status == "stale"
+    assert matching.timestamp is None
+    assert matching.summary == {}
+    assert "12.5" not in matching.interpretation
 
 
 async def test_given_cache_isolation_artifact_when_loaded_then_item_is_returned(

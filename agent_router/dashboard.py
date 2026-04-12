@@ -238,14 +238,30 @@ def _load_scaling_item(
     payload = json.loads(path.read_text(encoding="utf-8"))
     modified_at = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
     stale = now - modified_at > timedelta(hours=stale_after_hours)
+    if stale:
+        return (
+            ScalingEvidenceItem(
+                id=artifact.artifact_id,
+                title=artifact.title,
+                status="stale",
+                source_file=artifact.filename,
+                stale=True,
+                interpretation=(
+                    "Current evidence is not available. Rerun this artifact before "
+                    "publishing benchmark claims."
+                ),
+            ),
+            None,
+        )
+
     return (
         ScalingEvidenceItem(
             id=artifact.artifact_id,
             title=artifact.title,
-            status="stale" if stale else "ok",
+            status="ok",
             source_file=artifact.filename,
             timestamp=modified_at.isoformat(),
-            stale=stale,
+            stale=False,
             interpretation=_interpret_scaling_payload(payload, artifact.interpretation_key),
             summary=payload,
         ),
