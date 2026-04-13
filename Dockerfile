@@ -5,7 +5,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DB_PATH=/data/agent-router.db \
     EMBED_PROVIDER=onnx_local \
     EMBED_MODEL_PATH=/opt/app/models/bge-small-en-v1.5 \
-    SEED_DEFAULT_CATALOG=true \
     LOG_FORMAT=json
 
 RUN groupadd --gid 10001 app && useradd --uid 10000 --gid 10001 --create-home app
@@ -39,6 +38,7 @@ RUN .venv/bin/pytest -v \
 FROM build AS run
 
 WORKDIR /opt/app
+ENV SEED_DEFAULT_CATALOG=true
 VOLUME ["/data"]
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=30s --retries=3 \
