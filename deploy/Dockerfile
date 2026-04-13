@@ -11,7 +11,8 @@ COPY alembic.ini ./
 RUN uv sync --frozen --no-dev
 RUN mkdir -p /data
 VOLUME ["/data"]
-ENV DB_PATH=/data/agent-router.db
+ENV DB_PATH=/data/agent-router.db \
+    SEED_DEFAULT_CATALOG=true
 # Local dev port (NB: production uses port 8080 via the root Dockerfile and deployment manifest)
 EXPOSE 3721
 

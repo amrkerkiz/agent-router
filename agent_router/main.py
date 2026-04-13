@@ -28,6 +28,7 @@ from agent_router.dashboard import (
     build_scaling_evidence,
 )
 from agent_router.db import DatabaseConnection, close_all_engines, get_db_conn, run_migrations
+from agent_router.default_catalog import seed_default_catalog
 from agent_router.embed import build_embedder, configure_cache
 from agent_router.feedback import feedback_processor_loop
 from agent_router.router import (
@@ -377,6 +378,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         settings = settings.model_copy(update={"embed_provider": settings.resolved_embed_provider})
     app.state.settings = settings
     await run_migrations(settings)
+    if settings.seed_default_catalog:
+        async with get_db_conn(settings) as conn:
+            await seed_default_catalog(conn)
     await configure_cache(settings)
     embedder = build_embedder(settings)
     scorer = SemanticScorer(embedder)

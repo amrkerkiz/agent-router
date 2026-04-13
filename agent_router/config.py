@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     scaling_data_root: Path = Path(".")
     scaling_stale_after_hours: int = 168
     cors_allow_origins: str = ""
+    seed_default_catalog: bool = False
 
     @model_validator(mode="after")
     def validate_route_alpha_weights(self) -> Settings:
