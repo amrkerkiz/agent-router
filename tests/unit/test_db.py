@@ -1,6 +1,9 @@
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
+import pytest
+from alembic.config import Config
 
 from agent_router.db import get_db_conn, run_migrations
 
@@ -43,6 +46,27 @@ async def test_given_already_migrated_db_when_migrations_run_again_then_no_error
 ) -> None:
     await run_migrations(tmp_db_path)
     await run_migrations(tmp_db_path)
+
+
+async def test_given_percent_encoded_database_url_when_migrations_run_then_alembic_accepts_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_upgrade(config: Config, revision: str) -> None:
+        seen["url"] = config.get_main_option("sqlalchemy.url")
+        seen["revision"] = revision
+
+    monkeypatch.setattr("agent_router.db.command.upgrade", fake_upgrade)
+
+    await run_migrations(
+        "postgresql+asyncpg://user:p%21ss@example.postgres.database.azure.com:5432/app?ssl=require"
+    )
+
+    assert seen == {
+        "url": "postgresql+asyncpg://user:p%21ss@example.postgres.database.azure.com:5432/app?ssl=require",
+        "revision": "head",
+    }
 
 
 async def test_given_feedback_table_when_duplicate_request_id_inserted_then_ignored(

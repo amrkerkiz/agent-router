@@ -111,7 +111,7 @@ async def run_migrations(target: Settings | Path | str) -> None:
         db_path = Path(database_url.removeprefix("sqlite+aiosqlite:///"))
         db_path.parent.mkdir(parents=True, exist_ok=True)
     config = Config("alembic.ini")
-    config.set_main_option("sqlalchemy.url", database_url)
+    config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
     await asyncio.to_thread(command.upgrade, config, "head")
 
 
